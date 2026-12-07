@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   quality:
-    name: Typecheck and build
+    name: Test, typecheck and build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -20,9 +20,13 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
       - name: Install dependencies
-        run: npm install
+        run: bun install --frozen-lockfile
+      - name: API smoke tests
+        run: bun run test
       - name: Typecheck
-        run: npm run lint
+        run: bun run lint
       - name: Production build
-        run: npm run build
+        run: bun run build

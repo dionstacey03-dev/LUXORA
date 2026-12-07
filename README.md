@@ -97,7 +97,7 @@ The Express server serves the Vite app in development and exposes the API endpoi
 2. Enable the authentication providers used by the application.
 3. Configure the Firestore database and its database ID.
 4. Review `firestore.rules` and deploy the rules to the matching Firebase project.
-5. Verify the admin bootstrap and role model before using the admin dashboard in a live environment.
+5. Create the first trusted admin record through a secure owner-controlled provisioning process before using the admin dashboard. Do not restore client-side email-based admin bypasses.
 
 The repository includes `firestore.rules.test.ts` as adversarial test-case documentation and `security_spec.md` for security invariants. Run the Firebase Emulator Suite to execute rules tests before production deployment.
 

@@ -515,4 +515,10 @@ async function startServer() {
   });
 }
 
-startServer();
+// Vercel imports this module as a serverless Express handler. Local development
+// and traditional Node hosts still start the listener and attach Vite/static UI.
+if (!process.env.VERCEL) {
+  void startServer();
+}
+
+export default app;

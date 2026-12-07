@@ -54,10 +54,9 @@ const ai = geminiApiKey
 // Authoritative server-side order calculation & validation
 app.post('/api/orders/calculate', rateLimit(60, 60_000), (req: Request, res: Response) => {
   try {
-    const { items, discountCode, customCatalog } = req.body as {
+    const { items, discountCode } = req.body as {
       items?: Array<{ dishId: string; quantity: number; customization?: string; notes?: string }>;
       discountCode?: string;
-      customCatalog?: Array<{ id: string; priceLkr: number; available: boolean; name: string }>;
     };
 
     if (!Array.isArray(items) || items.length === 0 || items.length > 30) {
@@ -68,14 +67,6 @@ app.post('/api/orders/calculate', rateLimit(60, 60_000), (req: Request, res: Res
     for (const item of CANONICAL_MENU) {
       catalogMap.set(item.id, item);
     }
-    if (Array.isArray(customCatalog)) {
-      for (const item of customCatalog) {
-        if (item && typeof item.id === 'string' && typeof item.priceLkr === 'number' && item.priceLkr >= 0) {
-          catalogMap.set(item.id, item);
-        }
-      }
-    }
-
     let subtotalLkr = 0;
     const validatedItems = [];
 

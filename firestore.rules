@@ -31,16 +31,10 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isBootstrappedAdmin() {
-      return isVerified() && request.auth.token.email == 'dion.stacey03@gmail.com';
-    }
-
     function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerified() &&
+      return isVerified() &&
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin'
-      );
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role == 'admin';
     }
 
     function isStaffOrAdmin() {

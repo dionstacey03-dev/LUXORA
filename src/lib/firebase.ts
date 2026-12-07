@@ -57,8 +57,17 @@ export function handleFirestoreError(
     operationType,
     path,
   };
-  console.error('Firestore Error:', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
+  const safeErrInfo = {
+    ...errInfo,
+    authInfo: {
+      userId: errInfo.authInfo.userId,
+      emailVerified: errInfo.authInfo.emailVerified,
+      isAnonymous: errInfo.authInfo.isAnonymous,
+      tenantId: errInfo.authInfo.tenantId,
+    },
+  };
+  console.error('Firestore Error:', JSON.stringify(safeErrInfo));
+  throw new Error(JSON.stringify(safeErrInfo));
 }
 
 async function testConnection() {

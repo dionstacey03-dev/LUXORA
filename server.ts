@@ -195,12 +195,11 @@ function getLanguageInstruction(lang: LanguageCode): string {
 
 // AI Food Concierge powered by Gemini API (server-side only)
 app.post('/api/concierge', rateLimit(25, 60_000), async (req: Request, res: Response) => {
-  const { query, language = 'en', dietaryPreferences = [], activeDishId, menuSnapshot } = req.body as {
+  const { query, language = 'en', dietaryPreferences = [], activeDishId } = req.body as {
     query?: string;
     language?: LanguageCode;
     dietaryPreferences?: string[];
     activeDishId?: string;
-    menuSnapshot?: MenuItem[];
   };
 
   if (!query || typeof query !== 'string' || query.trim().length < 2 || query.length > 500) {
@@ -208,10 +207,9 @@ app.post('/api/concierge', rateLimit(25, 60_000), async (req: Request, res: Resp
   }
 
   const lang: LanguageCode = language === 'si' || language === 'ta' ? language : 'en';
-  const menuToUse: MenuItem[] =
-    Array.isArray(menuSnapshot) && menuSnapshot.length > 0 ? menuSnapshot : CANONICAL_MENU;
-
-  const availableItems = menuToUse.filter((item) => item.available);
+  // Never trust a client-submitted menu snapshot for AI recommendations.
+  // Only the server-controlled canonical catalog may be used as recommendation context.
+  const availableItems = CANONICAL_MENU.filter((item) => item.available);
   const compactMenu = availableItems.map((item) => ({
     id: item.id,
     name: item.name,

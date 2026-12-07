@@ -51,3 +51,44 @@ test('order calculator rejects an empty order', async () => {
     error: 'Order must contain between 1 and 30 line items.',
   });
 });
+
+test('order calculator rejects unknown menu items', async () => {
+  const response = await fetch(`${baseUrl}/api/orders/calculate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ items: [{ dishId: 'forged-menu-item', quantity: 1 }] }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /unavailable/i);
+});
+
+test('order calculator rejects quantities outside the allowed range', async () => {
+  const response = await fetch(`${baseUrl}/api/orders/calculate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ items: [{ dishId: 'sri-lamprais', quantity: 0 }] }),
+  });
+
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /quantity/i);
+});
+
+test('order calculator derives prices from the canonical menu, not client prices', async () => {
+  const response = await fetch(`${baseUrl}/api/orders/calculate`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      items: [{ dishId: 'sri-lamprais', quantity: 1, unitPriceLkr: 1, lineTotalLkr: 1 }],
+    }),
+  });
+
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.items[0].unitPriceLkr, 4650);
+  assert.equal(result.items[0].lineTotalLkr, 4650);
+  assert.equal(result.subtotalLkr, 4650);
+  assert.equal(result.serviceChargeLkr, 465);
+  assert.equal(result.taxLkr, 512);
+  assert.equal(result.totalLkr, 5627);
+});

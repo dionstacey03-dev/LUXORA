@@ -3,6 +3,7 @@ import express, { Request, Response, NextFunction } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { generateWithModelFallback } from './src/lib/gemini-resilience.ts';
 import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from './src/data/menuCatalog.ts';
 import type {
   ConciergeResponse,
@@ -247,8 +248,9 @@ ${activeDish ? `Guest is currently viewing dish: ${activeDish.name} (${activeDis
 Available Menu Catalog (JSON):
 ${JSON.stringify(compactMenu)}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithModelFallback(
+      (model) => ai.models.generateContent({
+      model,
       contents: promptPayload,
       config: {
         systemInstruction,
@@ -273,8 +275,9 @@ ${JSON.stringify(compactMenu)}`;
           },
           required: ['greeting', 'message', 'recommendations'],
         },
-      },
-    });
+      }),
+      ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as ConciergeResponse;
     const validIds = new Set(availableItems.map((i) => i.id));
@@ -385,8 +388,9 @@ Strict Rules:
 LUXORA In-House Zero-Proof Beverages (JSON):
 ${JSON.stringify(beveragePool)}`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithModelFallback(
+      (model) => ai.models.generateContent({
+      model,
       contents: promptPayload,
       config: {
         systemInstruction,
@@ -433,8 +437,9 @@ ${JSON.stringify(beveragePool)}`;
             'servingTemperature',
           ],
         },
-      },
-    });
+      }),
+      ['gemini-4-hydrogen', 'gemini-3.8-flash'],
+    );
 
     const parsed = JSON.parse((response.text ?? '{}').trim()) as {
       wineName?: string;

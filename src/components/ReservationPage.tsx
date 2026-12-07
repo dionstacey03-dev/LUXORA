@@ -21,7 +21,13 @@ export const ReservationPage: React.FC = () => {
 
   const t = TRANSLATIONS[language];
 
-  const todayStr = new Date().toISOString().split('T')[0];
+  // Reservations follow the restaurant's local Sri Lanka calendar (Asia/Colombo).
+  const todayStr = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Colombo',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
   const [date, setDate] = useState(todayStr);
   const [timeSlot, setTimeSlot] = useState('19:30');
   const [guestsCount, setGuestsCount] = useState(2);

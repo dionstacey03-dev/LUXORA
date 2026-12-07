@@ -103,9 +103,12 @@ The repository includes `firestore.rules.test.ts` as adversarial test-case docum
 
 ## Deployment notes
 
-LUXORA currently uses a **single Express process** to serve the built Vite application and API routes. Deploy it to a Node.js host that supports a persistent Express server, set `NODE_ENV=production`, configure `PORT` (usually supplied by the host), and provide server-side environment secrets.
+LUXORA uses a shared Express application for its API and a Vite-built static frontend.
 
-A static-only Vite deployment will not host the Express API endpoints. For a serverless platform, the API routes need to be adapted to that platform's function model first.
+- **Vercel:** the frontend is served by the Vite integration, while `api/[...path].ts` exports the Express app as a serverless function for `/api/*` requests. Set `GEMINI_API_KEY` in the Vercel project's server-side Production and Preview environment variables to enable live AI responses.
+- **Traditional Node.js host:** run `npm run build`, set `NODE_ENV=production`, configure `PORT`, and run `npm start`. The Express process serves both the built frontend and API.
+
+The API smoke tests run in CI against the exported Express handler.
 
 ## Security notes
 

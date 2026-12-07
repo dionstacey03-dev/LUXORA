@@ -275,6 +275,7 @@ ${JSON.stringify(compactMenu)}`;
           },
           required: ['greeting', 'message', 'recommendations'],
         },
+      },
       }),
       ['gemini-4-hydrogen', 'gemini-3.8-flash'],
     );
@@ -437,6 +438,7 @@ ${JSON.stringify(beveragePool)}`;
             'servingTemperature',
           ],
         },
+      },
       }),
       ['gemini-4-hydrogen', 'gemini-3.8-flash'],
     );

@@ -48,7 +48,7 @@ import type {
   ThemeMode,
 } from '../types/luxora.ts';
 
-const BOOTSTRAPPED_ADMIN_EMAIL = 'dion.stacey03@gmail.com';
+// Administrative access is granted only by the protected /admins/{uid} registry.
 
 export type ActiveView = 'home' | 'menu' | 'concierge' | 'reservations' | 'orders' | 'admin';
 
@@ -341,18 +341,11 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
       if (firebaseUser) {
-        const isBootstrap =
-          Boolean(firebaseUser.emailVerified) &&
-          firebaseUser.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase();
-        if (isBootstrap) {
-          setIsAdmin(true);
-        } else {
-          try {
-            const adminDoc = await getDoc(doc(db, 'admins', firebaseUser.uid));
-            setIsAdmin(adminDoc.exists());
-          } catch {
-            setIsAdmin(false);
-          }
+        try {
+          const adminDoc = await getDoc(doc(db, 'admins', firebaseUser.uid));
+          setIsAdmin(adminDoc.exists() && adminDoc.data()?.uid === firebaseUser.uid);
+        } catch {
+          setIsAdmin(false);
         }
 
         // Sync or initialize user profile

@@ -20,21 +20,26 @@ const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '512kb' }));
 
-// Lightweight in-memory rate limiter per IP for API endpoints
-const rateBucket = new Map<string, { count: number; resetAt: number }>();
+// Bounded in-process limiter. Configure shared Redis storage for multi-instance production.
+import { createFixedWindowLimiter } from './src/lib/rate-limit.ts';
+
+if (process.env.VERCEL) {
+  // Vercel terminates TLS and forwards requests through one trusted proxy layer.
+  app.set('trust proxy', 1);
+}
+
 function rateLimit(maxRequests: number, windowMs: number) {
+  const limiter = createFixedWindowLimiter({ maxRequests, windowMs, maxKeys: 10_000 });
   return (req: Request, res: Response, next: NextFunction) => {
     const ip = req.ip || req.socket.remoteAddress || 'unknown';
-    const now = Date.now();
-    const record = rateBucket.get(ip);
-    if (!record || record.resetAt < now) {
-      rateBucket.set(ip, { count: 1, resetAt: now + windowMs });
-      return next();
-    }
-    if (record.count >= maxRequests) {
+    const decision = limiter.check(ip);
+    res.setHeader('X-RateLimit-Limit', String(maxRequests));
+    res.setHeader('X-RateLimit-Remaining', String(decision.remaining));
+    res.setHeader('X-RateLimit-Reset', String(Math.ceil(decision.resetAt / 1000)));
+    if (!decision.allowed) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((decision.resetAt - Date.now()) / 1000))));
       return res.status(429).json({ error: 'Too many requests. Please pause briefly and try again.' });
     }
-    record.count += 1;
     return next();
   };
 }

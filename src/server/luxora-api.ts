@@ -380,13 +380,24 @@ export function registerLuxoraRoutes(app: Express) {
         .map((email) => email.trim().toLowerCase())
         .filter(Boolean);
       if (allowlist.includes(session.user.email.toLowerCase())) {
-        const existingAdmins = await pool.query('SELECT 1 FROM luxora_admins LIMIT 1');
-        if (existingAdmins.rowCount === 0) {
-          await pool.query(
-            'INSERT INTO luxora_admins (user_id, granted_by) VALUES ($1, $1) ON CONFLICT (user_id) DO NOTHING',
-            [session.user.id],
-          );
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          await client.query("SELECT pg_advisory_xact_lock(hashtext('luxora-first-admin'))");
+          const existingAdmins = await client.query('SELECT 1 FROM luxora_admins LIMIT 1');
+          if (existingAdmins.rowCount === 0) {
+            await client.query(
+              'INSERT INTO luxora_admins (user_id, granted_by) VALUES ($1, $1) ON CONFLICT (user_id) DO NOTHING',
+              [session.user.id],
+            );
+          }
+          await client.query('COMMIT');
           admin = await isAdmin(session.user.id);
+        } catch (error) {
+          await client.query('ROLLBACK');
+          throw error;
+        } finally {
+          client.release();
         }
       }
     }

@@ -191,7 +191,7 @@ export function registerLuxoraRoutes(app: Express) {
     const result = await pool.query(
       `SELECT id,user_id AS "userId",guest_name AS "guestName",guest_email AS "guestEmail",guest_phone AS "guestPhone",
        reservation_date::text AS date,time_slot AS "timeSlot",guests_count AS "guestsCount",
-       seating_preference AS "seatingPreference",occasion,"specialRequests" AS "specialRequests",status,
+       seating_preference AS "seatingPreference",occasion,special_requests AS "specialRequests",status,
        created_at AS "createdAt",updated_at AS "updatedAt"
        FROM luxora_reservations ${admin ? '' : 'WHERE user_id=$1'} ORDER BY created_at DESC LIMIT 100`,
       admin ? [] : [session.user.id],

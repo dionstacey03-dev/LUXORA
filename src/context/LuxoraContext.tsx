@@ -59,7 +59,11 @@ interface LuxoraContextValue {
   user: LuxoraUser | null;
   authReady: boolean;
   isAdmin: boolean;
-  signInWithGoogle: () => Promise<void>;
+  authDialogOpen: boolean;
+  openAuthDialog: () => void;
+  closeAuthDialog: () => void;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 
   menuItems: MenuItem[];
@@ -171,6 +175,9 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [user, setUser] = useState<LuxoraUser | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const openAuthDialog = useCallback(() => setAuthDialogOpen(true), []);
+  const closeAuthDialog = useCallback(() => setAuthDialogOpen(false), []);
 
   const [firestoreMenuOverrides, setFirestoreMenuOverrides] = useState<Map<string, MenuItem>>(new Map());
   const [deletedMenuIds, setDeletedMenuIds] = useState<Set<string>>(new Set());
@@ -458,19 +465,28 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return Array.from(merged.values());
   }, [firestoreMenuOverrides, deletedMenuIds]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
     triggerHaptic('tap', hapticsEnabled);
-    try {
-      const result = await authClient.signIn.social({
-        provider: 'google',
-        callbackURL: window.location.href,
-      });
-      if (result.error) throw new Error(result.error.message || 'Google sign-in failed.');
-    } catch (error) {
-      console.error('Google sign-in failed:', error);
-      showToast('Google sign-in is not configured yet. Please try again later.');
-    }
-  }, [hapticsEnabled, showToast]);
+    const result = await authClient.signIn.email({
+      email: email.trim().toLowerCase(),
+      password,
+      callbackURL: window.location.href,
+    });
+    if (result.error) throw new Error(result.error.message || 'Unable to sign in.');
+    window.location.reload();
+  }, [hapticsEnabled]);
+
+  const signUpWithEmail = useCallback(async (name: string, email: string, password: string) => {
+    triggerHaptic('tap', hapticsEnabled);
+    const result = await authClient.signUp.email({
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
+      password,
+      callbackURL: window.location.href,
+    });
+    if (result.error) throw new Error(result.error.message || 'Unable to create your account.');
+    window.location.reload();
+  }, [hapticsEnabled]);
 
   const logout = useCallback(async () => {
     triggerHaptic('soft', hapticsEnabled);
@@ -787,7 +803,11 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     user,
     authReady,
     isAdmin,
-    signInWithGoogle,
+    authDialogOpen,
+    openAuthDialog,
+    closeAuthDialog,
+    signInWithEmail,
+    signUpWithEmail,
     logout,
     menuItems,
     menuLoading,

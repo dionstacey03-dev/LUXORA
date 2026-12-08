@@ -461,18 +461,22 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const signInWithGoogle = useCallback(async () => {
     triggerHaptic('tap', hapticsEnabled);
     try {
-      await signInWithPopup(auth, googleAuthProvider);
-      triggerHaptic('confirm', hapticsEnabled);
-      showToast('Signed in to LUXORA Hospitality.');
-    } catch (err) {
-      console.error('Sign in failed:', err);
-      showToast('Sign-in was cancelled or blocked by popup settings.');
+      const result = await authClient.signIn.social({
+        provider: 'google',
+        callbackURL: window.location.href,
+      });
+      if (result.error) throw new Error(result.error.message || 'Google sign-in failed.');
+    } catch (error) {
+      console.error('Google sign-in failed:', error);
+      showToast('Google sign-in is not configured yet. Please try again later.');
     }
   }, [hapticsEnabled, showToast]);
 
   const logout = useCallback(async () => {
     triggerHaptic('soft', hapticsEnabled);
-    await signOut(auth);
+    await authClient.signOut();
+    setUser(null);
+    setIsAdmin(false);
     showToast('Signed out gracefully.');
   }, [hapticsEnabled, showToast]);
 
@@ -480,12 +484,12 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (patch: Partial<{ favoriteDishIds: string[]; recentlyViewedIds: string[]; dietaryPreferences: DietaryTag[] }>) => {
       if (!user) return;
       try {
-        await updateDoc(doc(db, 'users', user.uid), {
-          ...patch,
-          updatedAt: serverTimestamp(),
+        await apiRequest('/api/profile', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
         });
-      } catch (err) {
-        console.warn('Profile update skipped:', err);
+      } catch (error) {
+        console.warn('Profile update skipped:', error);
       }
     },
     [user]

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth, pool } from '../lib/auth.ts';
 import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from '../data/menuCatalog.ts';
+import { isValidReservationDateTime } from './validation.ts';
 
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 
@@ -215,7 +216,7 @@ export function registerLuxoraRoutes(app: Express) {
   // Public floor-plan feed contains only anonymous seating counts, never guest contact details.
   app.get('/api/reservations/occupancy', safeRoute(async (req, res) => {
     const date = String(req.query.date || '');
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({ error: 'A valid reservation date is required.' });
+    if (!isValidReservationDateTime(date, '00:00')) return res.status(400).json({ error: 'A valid reservation date is required.' });
     const result = await pool.query(
       `SELECT id AS "reservationId", 'private' AS "userId", reservation_date::text AS date,
         time_slot AS "timeSlot", seating_preference AS "seatingPreference",
@@ -247,7 +248,7 @@ export function registerLuxoraRoutes(app: Express) {
     if (!session) return;
     const payload = req.body ?? {};
     const guests = Number(payload.guestsCount);
-    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(payload.date || '') || !/^\\d{2}:\\d{2}$/.test(payload.timeSlot || '') || !Number.isInteger(guests) || guests < 1 || guests > 20) {
+    if (!isValidReservationDateTime(payload.date, payload.timeSlot) || !Number.isInteger(guests) || guests < 1 || guests > 20) {
       return res.status(400).json({ error: 'Please provide a valid date, time and guest count.' });
     }
     const client = await pool.connect();

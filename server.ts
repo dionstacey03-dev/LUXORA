@@ -4,6 +4,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { generateWithModelFallback } from './src/lib/gemini-resilience.ts';
+import { toNodeHandler } from 'better-auth/node';
+import { auth } from './src/lib/auth.ts';
+import { registerLuxoraRoutes } from './src/server/luxora-api.ts';
 import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from './src/data/menuCatalog.ts';
 import type {
   ConciergeResponse,
@@ -18,7 +21,10 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
+// Better Auth must receive the raw request before express.json parses its body.
+app.all('/api/auth/*', toNodeHandler(auth));
 app.use(express.json({ limit: '512kb' }));
+registerLuxoraRoutes(app);
 
 // Bounded in-process limiter. Configure shared Redis storage for multi-instance production.
 import { createFixedWindowLimiter } from './src/lib/rate-limit.ts';

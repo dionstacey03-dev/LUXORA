@@ -30,7 +30,7 @@ export const CartDrawer: React.FC = () => {
     setTableNumber,
     menuItems,
     user,
-    signInWithGoogle,
+    openAuthDialog,
     submitOrder,
     navigateTo,
     showToast,
@@ -110,7 +110,7 @@ export const CartDrawer: React.FC = () => {
   const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
-      await signInWithGoogle();
+      await openAuthDialog();
       return;
     }
     if (!summary || summary.items.length === 0) return;

@@ -27,7 +27,7 @@ LUXORA is a premium digital dining experience for a five-star restaurant in Colo
 | Motion & charts | Framer Motion, D3 |
 | Backend | Node.js, Express, TypeScript, tsx |
 | AI | Google Gemini via `@google/genai` |
-| Authentication & data | Firebase Authentication, Cloud Firestore |
+| Authentication & data | Better Auth, Neon PostgreSQL |
 | Documents | jsPDF |
 
 ## Getting started
@@ -36,7 +36,7 @@ LUXORA is a premium digital dining experience for a five-star restaurant in Colo
 
 - Node.js 20.19+ or 22.12+
 - npm (or Bun, if you prefer the included `bun.lock`)
-- A Firebase project for authentication and Firestore features
+- A Neon PostgreSQL project for application data and Better Auth
 - A Gemini API key for live AI concierge and sommelier responses
 
 ### Install
@@ -61,13 +61,13 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Set `GEMINI_API_KEY` in `.env` for live AI features. Keep real secrets out of Git. The Firebase client configuration currently lives in `firebase-applet-config.json`; use a project you control and apply the Firestore rules before enabling production writes.
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. Apply `database/migrations/0001_neon_application_schema.sql` followed by `database/migrations/0002_better_auth.sql`.
 
 ### Run locally
 
 ```bash
 npm run dev
-``
+```
 
 The Express server serves the Vite app in development and exposes the API endpoints. The default port is **3000**.
 
@@ -86,20 +86,37 @@ The Express server serves the Vite app in development and exposes the API endpoi
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| ALL | `/api/auth/*` | Better Auth email/password registration, sign-in, sign-out and session endpoints |
 | GET | `/api/health` | Service health check |
+| GET | `/api/data/bootstrap` | Public menu overrides, promotions, and feedback |
+| GET / PATCH | `/api/profile` | Read/update the signed-in guest profile |
+| GET / POST | `/api/orders` | Read own orders / create a server-priced order |
+| PATCH | `/api/orders/:id/status` | Administrator order status update |
+| GET / POST | `/api/reservations` | Read own reservations / request a reservation |
+| GET | `/api/reservations/occupancy` | Anonymous seating availability for the floor plan |
+| PATCH | `/api/reservations/:id/status` | Cancel own reservation or update as administrator |
+| POST | `/api/feedback` | Submit authenticated guest feedback |
+| PUT / DELETE | `/api/admin/*` | Protected menu, promotion, and staff management |
 | POST | `/api/orders/calculate` | Validate menu items and calculate LKR order totals |
 | POST | `/api/concierge` | Generate menu recommendations |
 | POST | `/api/concierge/sommelier` | Generate dish pairing suggestions |
 
-## Firebase setup
+## Neon and Better Auth setup
 
-1. Create or select a Firebase project.
-2. Enable the authentication providers used by the application.
-3. Configure the Firestore database and its database ID.
-4. Review `firestore.rules` and deploy the rules to the matching Firebase project.
-5. Create the first trusted admin record through a secure owner-controlled provisioning process before using the admin dashboard. Do not restore client-side email-based admin bypasses.
+1. Create a Neon project and copy its pooled PostgreSQL connection string into `DATABASE_URL`.
+2. Set a unique `BETTER_AUTH_SECRET` and the canonical `BETTER_AUTH_URL`.
+3. Apply `database/migrations/0001_neon_application_schema.sql` and `database/migrations/0002_better_auth.sql` to your Neon database. The LUXORA Neon project has both schemas provisioned.
+4. Register the account that should become the first administrator through the LUXORA sign-up form.
+5. Grant administrator access manually in the Neon SQL Editor only after confirming the account belongs to you. Replace the email below with the account's exact email:
+   ```sql
+   INSERT INTO luxora_admins (user_id, granted_by)
+   SELECT id, id FROM "user" WHERE lower(email) = lower('admin@example.com')
+   ON CONFLICT (user_id) DO NOTHING;
+   ```
+   The API never grants admin access from a browser-supplied role or an unverified email claim.
+6. Guests can create accounts with an email address and a password of 8–128 characters. Better Auth stores password hashes and manages sessions in Neon PostgreSQL.
 
-The repository includes `firestore.rules.test.ts` as adversarial test-case documentation and `security_spec.md` for security invariants. Run the Firebase Emulator Suite to execute rules tests before production deployment.
+The LUXORA cutover uses a fresh Neon data store. Historical Firebase users, orders, reservations, and feedback are not imported; the existing Firebase project and its data remain untouched.
 
 ## Deployment notes
 
@@ -114,7 +131,8 @@ The API smoke tests run in CI against the exported Express handler.
 
 - Never commit `.env` or real Gemini API keys.
 - Keep Gemini calls on the server; do not expose the secret in browser code.
-- Review Firestore rules against the deployed Firebase project and test them with the emulator.
+- All database access goes through the server API; validate session ownership and admin grants on every protected route.
+- Keep `DATABASE_URL` and `BETTER_AUTH_SECRET` server-only.
 - Treat client-submitted catalog data as untrusted; authoritative prices and availability must come from server-controlled data.
 - Restrict admin access through trusted claims or a securely bootstrapped role registry.
 
@@ -124,19 +142,18 @@ The API smoke tests run in CI against the exported Express handler.
 LUXORA/
 ├── src/
 │   ├── components/     # Guest, menu, ordering, reservation and admin UI
-│   ├── context/        # Application state and Firebase workflows
+│   ├── context/        # Application state and API synchronization
 │   ├── data/           # Menu catalog, images and dietary options
-│   ├── lib/            # Firebase, motion, haptics and PDF helpers
+│   ├── lib/            # Authentication, motion, haptics and PDF helpers
 │   └── types/          # Shared TypeScript domain types
 ├── server.ts           # Express API and production server
-├── firestore.rules     # Firestore access controls
-├── security_spec.md    # Security requirements
+├── database/migrations/ # Neon application and Better Auth schemas
 └── vite.config.ts
 ```
 
 ## Status
 
-The repository contains the initial application implementation. Production readiness still depends on validating Firebase project ownership/configuration, executing Firestore emulator tests, confirming Gemini model availability and completing a real deployment smoke test.
+The application code now uses Better Auth and Neon; Firebase SDK references and Firestore configuration/rules have been removed from this branch. Production readiness still depends on explicitly granting the first administrator in Neon, verifying email/password registration and sign-in against Neon, and completing authenticated order/reservation end-to-end tests.
 
 ---
 

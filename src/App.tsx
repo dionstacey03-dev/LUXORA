@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import { AdminDashboard } from './components/AdminDashboard.tsx';
+import { AuthDialog } from './components/AuthDialog.tsx';
 import { AiConcierge } from './components/AiConcierge.tsx';
 import { CartDrawer } from './components/CartDrawer.tsx';
 import { DishDetailModal } from './components/DishDetailModal.tsx';
@@ -76,6 +77,7 @@ function LuxoraShell() {
       <DishDetailModal />
       <CartDrawer />
       <GuestSettingsDrawer />
+      <AuthDialog />
 
       {/* Back to top button */}
       <AnimatePresence>

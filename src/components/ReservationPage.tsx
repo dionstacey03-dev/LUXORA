@@ -12,7 +12,7 @@ export const ReservationPage: React.FC = () => {
   const {
     language,
     user,
-    signInWithGoogle,
+    openAuthDialog,
     reservations,
     submitReservation,
     updateReservationStatus,
@@ -43,7 +43,7 @@ export const ReservationPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
-      await signInWithGoogle();
+      await openAuthDialog();
       return;
     }
     setSubmitting(true);

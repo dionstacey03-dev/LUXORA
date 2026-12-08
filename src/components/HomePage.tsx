@@ -60,7 +60,7 @@ export const HomePage: React.FC<HomePageProps> = ({
     navigateTo,
     feedbackList,
     user,
-    signInWithGoogle,
+    openAuthDialog,
     submitFeedback,
     openDishDetail,
     addToCart,
@@ -363,7 +363,7 @@ export const HomePage: React.FC<HomePageProps> = ({
             ) : (
               <button
                 type="button"
-                onClick={signInWithGoogle}
+                onClick={openAuthDialog}
                 className="px-3 py-1 rounded border border-black/15 dark:border-white/15 font-medium hover:border-[#D6B779] transition-colors cursor-pointer"
               >
                 {t.signIn}
@@ -888,7 +888,7 @@ export const HomePage: React.FC<HomePageProps> = ({
               {!user && (
                 <button
                   type="button"
-                  onClick={signInWithGoogle}
+                  onClick={openAuthDialog}
                   className="px-4 py-2 text-xs font-medium rounded-lg bg-[#101010] text-[#F8F5EF] dark:bg-[#D6B779] dark:text-[#101010] whitespace-nowrap cursor-pointer"
                 >
                   Sign In to Leave Review

@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
 import { Compass, Eye, Sparkles, Volume2 } from 'lucide-react';
 import { useLuxora } from '../context/LuxoraContext.tsx';
 import {
@@ -9,7 +8,6 @@ import {
   type TableMarker,
   type ZoneAvailabilityStatus,
 } from '../data/floorPlanZones.ts';
-import { db } from '../lib/firebase.ts';
 import type { FloorOccupancy, SeatingPreference } from '../types/luxora.ts';
 
 interface DiningFloorMapProps {
@@ -92,33 +90,32 @@ export const DiningFloorMap: React.FC<DiningFloorMapProps> = ({
 
   const isDark = theme === 'dark';
 
-  // Live Firestore stream of non-PII floor occupancy for selected date
+  // Poll the anonymous occupancy endpoint; guest contact data never reaches this view.
   useEffect(() => {
     if (!date) return;
-
-    const q = query(
-      collection(db, 'floorOccupancy'),
-      where('date', '==', date),
-      limit(100)
-    );
-
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const rows: FloorOccupancy[] = [];
-        snap.forEach((docSnap) => {
-          rows.push(docSnap.data() as FloorOccupancy);
+    let active = true;
+    async function loadOccupancy() {
+      try {
+        const response = await fetch('/api/reservations/occupancy?date=' + encodeURIComponent(date), {
+          credentials: 'include',
         });
-        setOccupancyDocs(rows);
-        setLiveSyncedAt(new Date());
-      },
-      (err) => {
-        console.warn('Floor occupancy listener fallback:', err);
-        setLiveSyncedAt(new Date());
+        if (!response.ok) throw new Error('Unable to load floor availability.');
+        const data = await response.json();
+        if (active) {
+          setOccupancyDocs(data.occupancy || []);
+          setLiveSyncedAt(new Date());
+        }
+      } catch (error) {
+        console.warn('Floor occupancy refresh skipped:', error);
+        if (active) setLiveSyncedAt(new Date());
       }
-    );
-
-    return () => unsub();
+    }
+    loadOccupancy();
+    const timer = window.setInterval(loadOccupancy, 20_000);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [date]);
 
   const availabilityByZone = useMemo(

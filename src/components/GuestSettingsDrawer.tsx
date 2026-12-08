@@ -40,7 +40,7 @@ export const GuestSettingsDrawer: React.FC = () => {
     user,
     orders,
     reservations,
-    signInWithGoogle,
+    openAuthDialog,
     logout,
     navigateTo,
     activeView,
@@ -260,10 +260,10 @@ export const GuestSettingsDrawer: React.FC = () => {
                   {!user && (
                     <button
                       type="button"
-                      onClick={signInWithGoogle}
+                      onClick={openAuthDialog}
                       className="w-full min-h-[38px] py-2 text-xs font-medium rounded-lg border border-[#9A7B3E]/40 dark:border-[#D6B779]/40 text-[#9A7B3E] dark:text-[#D6B779] hover:bg-[#9A7B3E]/10 dark:hover:bg-[#D6B779]/10 transition-colors cursor-pointer"
                     >
-                      Sign in to earn &amp; sync Luxora Rewards
+                      Sign in to earn &amp; sync LUXORA Rewards
                     </button>
                   )}
                 </div>
@@ -495,7 +495,7 @@ export const GuestSettingsDrawer: React.FC = () => {
                   </p>
                   <button
                     type="button"
-                    onClick={signInWithGoogle}
+                    onClick={openAuthDialog}
                     className="w-full min-h-[42px] py-2.5 text-xs font-semibold rounded-xl bg-[#101010] text-[#F8F5EF] dark:bg-[#D6B779] dark:text-[#101010] cursor-pointer"
                   >
                     {t.signIn}

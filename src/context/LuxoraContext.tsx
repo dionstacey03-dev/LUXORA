@@ -1,33 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleAuthProvider,
-  handleFirestoreError,
-  OperationType,
-} from '../lib/firebase.ts';
+import { authClient } from '../lib/auth-client.ts';
 import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from '../data/menuCatalog.ts';
 import { sanitizeDietaryTags } from '../data/dietaryOptions.ts';
 import { triggerHaptic } from '../lib/haptics.ts';
@@ -48,7 +20,26 @@ import type {
   ThemeMode,
 } from '../types/luxora.ts';
 
-// Administrative access is granted only by the protected /admins/{uid} registry.
+export interface LuxoraUser {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL?: string | null;
+  emailVerified: boolean;
+}
+
+async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init.headers || {}) },
+  });
+  const payload = response.status === 204 ? null : await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload?.error || 'The request could not be completed.');
+  return payload as T;
+}
+
+// Administrator grants are held in the server-only luxora_admins table.
 
 export type ActiveView = 'home' | 'menu' | 'concierge' | 'reservations' | 'orders' | 'admin';
 
@@ -65,10 +56,14 @@ interface LuxoraContextValue {
   activeView: ActiveView;
   navigateTo: (view: ActiveView) => void;
 
-  user: User | null;
+  user: LuxoraUser | null;
   authReady: boolean;
   isAdmin: boolean;
-  signInWithGoogle: () => Promise<void>;
+  authDialogOpen: boolean;
+  openAuthDialog: () => void;
+  closeAuthDialog: () => void;
+  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signUpWithEmail: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 
   menuItems: MenuItem[];
@@ -177,9 +172,12 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(true);
   const [activeView, setActiveView] = useState<ActiveView>('home');
 
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<LuxoraUser | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [authDialogOpen, setAuthDialogOpen] = useState(false);
+  const openAuthDialog = useCallback(() => setAuthDialogOpen(true), []);
+  const closeAuthDialog = useCallback(() => setAuthDialogOpen(false), []);
 
   const [firestoreMenuOverrides, setFirestoreMenuOverrides] = useState<Map<string, MenuItem>>(new Map());
   const [deletedMenuIds, setDeletedMenuIds] = useState<Set<string>>(new Set());
@@ -336,107 +334,83 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [hapticsEnabled]
   );
 
-  // Firebase Auth listener
+  // Restore the Better Auth session and synchronize the guest profile.
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      if (firebaseUser) {
-        try {
-          const adminDoc = await getDoc(doc(db, 'admins', firebaseUser.uid));
-          setIsAdmin(adminDoc.exists() && adminDoc.data()?.uid === firebaseUser.uid);
-        } catch {
+    let active = true;
+    async function restoreSession() {
+      try {
+        const result = await authClient.getSession();
+        if (!active) return;
+        const authUser = result.data?.user;
+        if (!authUser) {
+          setUser(null);
+          setIsAdmin(false);
+          return;
+        }
+        const normalizedUser: LuxoraUser = {
+          uid: authUser.id,
+          displayName: authUser.name || 'LUXORA Guest',
+          email: authUser.email,
+          photoURL: authUser.image,
+          emailVerified: authUser.emailVerified,
+        };
+        setUser(normalizedUser);
+        const [access, profile] = await Promise.all([
+          apiRequest<{ isAdmin: boolean }>('/api/admin/access'),
+          apiRequest<{
+            favoriteDishIds?: string[];
+            recentlyViewedIds?: string[];
+            dietaryPreferences?: DietaryTag[];
+            preferredLanguage?: LanguageCode;
+            preferredCurrency?: CurrencyCode;
+          }>('/api/profile'),
+        ]);
+        if (!active) return;
+        setIsAdmin(Boolean(access.isAdmin));
+        if (Array.isArray(profile.favoriteDishIds)) setFavorites(profile.favoriteDishIds);
+        if (Array.isArray(profile.recentlyViewedIds)) setRecentlyViewed(profile.recentlyViewedIds);
+        if (Array.isArray(profile.dietaryPreferences)) setDietaryPrefs(sanitizeDietaryTags(profile.dietaryPreferences));
+        if (profile.preferredLanguage) setLanguageState(profile.preferredLanguage);
+        if (profile.preferredCurrency) setCurrencyState(profile.preferredCurrency);
+      } catch (error) {
+        console.warn('Session restore failed:', error);
+        if (active) {
+          setUser(null);
           setIsAdmin(false);
         }
-
-        // Sync or initialize user profile
-        const userRef = doc(db, 'users', firebaseUser.uid);
-        try {
-          const snap = await getDoc(userRef);
-          if (snap.exists()) {
-            const data = snap.data();
-            if (Array.isArray(data.favoriteDishIds)) setFavorites(data.favoriteDishIds);
-            if (Array.isArray(data.recentlyViewedIds)) setRecentlyViewed(data.recentlyViewedIds);
-            if (Array.isArray(data.dietaryPreferences)) {
-              const cloudPrefs = sanitizeDietaryTags(data.dietaryPreferences);
-              if (cloudPrefs.length > 0) {
-                setDietaryPrefs(cloudPrefs);
-              }
-            }
-          } else {
-            await setDoc(userRef, {
-              uid: firebaseUser.uid,
-              displayName: firebaseUser.displayName || 'LUXORA Guest',
-              email: firebaseUser.email || 'guest@luxora.lk',
-              preferredLanguage: language,
-              preferredCurrency: currency,
-              dietaryPreferences: dietaryPrefs,
-              favoriteDishIds: favorites.slice(0, 50),
-              recentlyViewedIds: recentlyViewed.slice(0, 20),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          console.warn('Profile sync skipped:', err);
-        }
-      } else {
-        setIsAdmin(false);
+      } finally {
+        if (active) setAuthReady(true);
       }
-      setAuthReady(true);
-    });
-    return unsub;
+    }
+    restoreSession();
+    return () => { active = false; };
   }, []);
 
-  // Load public catalog overrides, promotions, and feedback on boot
+  // Load public catalog, promotions, and guest feedback from the Neon API.
   useEffect(() => {
     let active = true;
     async function loadPublicData() {
       try {
-        const menuSnap = await getDocs(query(collection(db, 'menuItems'), limit(150)));
+        const data = await apiRequest<{
+          menuItems: MenuItem[];
+          promotions: Promotion[];
+          feedback: GuestFeedback[];
+        }>('/api/data/bootstrap');
         if (!active) return;
-        const map = new Map<string, MenuItem>();
-        menuSnap.forEach((docSnap) => {
-          const data = docSnap.data() as MenuItem;
-          map.set(docSnap.id, data);
-        });
-        setFirestoreMenuOverrides(map);
-      } catch (err) {
-        console.warn('Menu override read skipped:', err);
+        setFirestoreMenuOverrides(new Map((data.menuItems || []).map((item) => [item.id, item])));
+        if (data.promotions?.length) setPromotions(data.promotions);
+        if (data.feedback?.length) setFeedbackList([...data.feedback, ...INITIAL_TESTIMONIALS]);
+      } catch (error) {
+        console.warn('Public data load skipped:', error);
       } finally {
         if (active) setMenuLoading(false);
       }
-
-      try {
-        const promoSnap = await getDocs(query(collection(db, 'promotions'), limit(30)));
-        if (!active) return;
-        if (!promoSnap.empty) {
-          const loadedPromos: Promotion[] = [];
-          promoSnap.forEach((d) => loadedPromos.push({ ...(d.data() as Promotion), id: d.id }));
-          setPromotions(loadedPromos);
-        }
-      } catch (err) {
-        console.warn('Promotions read skipped:', err);
-      }
-
-      try {
-        const fbSnap = await getDocs(query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(20)));
-        if (!active) return;
-        if (!fbSnap.empty) {
-          const loadedFb: GuestFeedback[] = [];
-          fbSnap.forEach((d) => loadedFb.push({ ...(d.data() as GuestFeedback), id: d.id }));
-          setFeedbackList([...loadedFb, ...INITIAL_TESTIMONIALS]);
-        }
-      } catch (err) {
-        console.warn('Feedback read skipped:', err);
-      }
     }
     loadPublicData();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
-  // Live sync Orders & Reservations once authenticated (strictly gated on authReady && user)
+  // Refresh authenticated records from the Neon API; polling replaces Firestore snapshots.
   useEffect(() => {
     if (!authReady || !user) {
       setOrders([]);
@@ -446,63 +420,33 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setStaffList([]);
       return;
     }
-
-    setOrdersLoading(true);
-
-    const ordersQuery = isAdmin
-      ? query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(100))
-      : query(collection(db, 'orders'), where('userId', '==', user.uid), limit(50));
-
-    const unsubOrders = onSnapshot(
-      ordersQuery,
-      (snap) => {
-        const rows: DiningOrder[] = [];
-        snap.forEach((d) => rows.push({ ...(d.data() as DiningOrder), id: d.id }));
-        setOrders(rows);
-        setOrdersLoading(false);
+    let active = true;
+    async function refreshPrivateData() {
+      try {
+        const [orderData, reservationData] = await Promise.all([
+          apiRequest<{ orders: DiningOrder[] }>('/api/orders'),
+          apiRequest<{ reservations: Reservation[] }>('/api/reservations'),
+        ]);
+        if (!active) return;
+        setOrders(orderData.orders || []);
+        setReservations(reservationData.reservations || []);
         setOrdersLastSyncedAt(new Date());
-      },
-      (err) => {
-        setOrdersLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'orders');
-      }
-    );
-
-    const resQuery = isAdmin
-      ? query(collection(db, 'reservations'), orderBy('createdAt', 'desc'), limit(100))
-      : query(collection(db, 'reservations'), where('userId', '==', user.uid), limit(50));
-
-    const unsubRes = onSnapshot(
-      resQuery,
-      (snap) => {
-        const rows: Reservation[] = [];
-        snap.forEach((d) => rows.push({ ...(d.data() as Reservation), id: d.id }));
-        setReservations(rows);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'reservations');
-      }
-    );
-
-    let unsubStaff: (() => void) | undefined;
-    if (isAdmin) {
-      unsubStaff = onSnapshot(
-        query(collection(db, 'staff'), limit(50)),
-        (snap) => {
-          const rows: StaffMember[] = [];
-          snap.forEach((d) => rows.push({ ...(d.data() as StaffMember), id: d.id }));
-          setStaffList(rows);
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'staff');
+        if (isAdmin) {
+          const staffData = await apiRequest<{ staff: StaffMember[] }>('/api/admin/staff');
+          if (active) setStaffList(staffData.staff || []);
         }
-      );
+      } catch (error) {
+        console.warn('Private data refresh failed:', error);
+      } finally {
+        if (active) setOrdersLoading(false);
+      }
     }
-
+    setOrdersLoading(true);
+    refreshPrivateData();
+    const timer = window.setInterval(refreshPrivateData, 20_000);
     return () => {
-      unsubOrders();
-      unsubRes();
-      if (unsubStaff) unsubStaff();
+      active = false;
+      window.clearInterval(timer);
     };
   }, [authReady, user, isAdmin]);
 
@@ -521,21 +465,34 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return Array.from(merged.values());
   }, [firestoreMenuOverrides, deletedMenuIds]);
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithEmail = useCallback(async (email: string, password: string) => {
     triggerHaptic('tap', hapticsEnabled);
-    try {
-      await signInWithPopup(auth, googleAuthProvider);
-      triggerHaptic('confirm', hapticsEnabled);
-      showToast('Signed in to LUXORA Hospitality.');
-    } catch (err) {
-      console.error('Sign in failed:', err);
-      showToast('Sign-in was cancelled or blocked by popup settings.');
-    }
-  }, [hapticsEnabled, showToast]);
+    const result = await authClient.signIn.email({
+      email: email.trim().toLowerCase(),
+      password,
+      callbackURL: window.location.href,
+    });
+    if (result.error) throw new Error(result.error.message || 'Unable to sign in.');
+    window.location.reload();
+  }, [hapticsEnabled]);
+
+  const signUpWithEmail = useCallback(async (name: string, email: string, password: string) => {
+    triggerHaptic('tap', hapticsEnabled);
+    const result = await authClient.signUp.email({
+      name: name.trim(),
+      email: email.trim().toLowerCase(),
+      password,
+      callbackURL: window.location.href,
+    });
+    if (result.error) throw new Error(result.error.message || 'Unable to create your account.');
+    window.location.reload();
+  }, [hapticsEnabled]);
 
   const logout = useCallback(async () => {
     triggerHaptic('soft', hapticsEnabled);
-    await signOut(auth);
+    await authClient.signOut();
+    setUser(null);
+    setIsAdmin(false);
     showToast('Signed out gracefully.');
   }, [hapticsEnabled, showToast]);
 
@@ -543,12 +500,12 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (patch: Partial<{ favoriteDishIds: string[]; recentlyViewedIds: string[]; dietaryPreferences: DietaryTag[] }>) => {
       if (!user) return;
       try {
-        await updateDoc(doc(db, 'users', user.uid), {
-          ...patch,
-          updatedAt: serverTimestamp(),
+        await apiRequest('/api/profile', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
         });
-      } catch (err) {
-        console.warn('Profile update skipped:', err);
+      } catch (error) {
+        console.warn('Profile update skipped:', error);
       }
     },
     [user]
@@ -666,38 +623,34 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitOrder = useCallback(
     async (payload: Omit<DiningOrder, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>) => {
       if (!user) throw new Error('Please sign in to place an order.');
-      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const path = `orders/${orderId}`;
-      try {
-        await setDoc(doc(db, 'orders', orderId), {
-          ...payload,
-          userId: user.uid,
-          status: 'received',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        clearCart();
-        return orderId;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      const result = await apiRequest<{ id: string; items: DiningOrder['items']; subtotalLkr: number; serviceChargeLkr: number; taxLkr: number; discountLkr: number; totalLkr: number; status: OrderStatus }>('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const now = new Date();
+      setOrders((prev) => [{
+        ...payload,
+        ...result,
+        id: result.id,
+        userId: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      }, ...prev]);
+      triggerHaptic('confirm', hapticsEnabled);
+      clearCart();
+      return result.id;
     },
     [user, hapticsEnabled, clearCart]
   );
 
   const updateOrderStatus = useCallback(
     async (orderId: string, status: OrderStatus) => {
-      const path = `orders/${orderId}`;
-      try {
-        await updateDoc(doc(db, 'orders', orderId), {
-          status,
-          updatedAt: serverTimestamp(),
-        });
-        triggerHaptic('tap', hapticsEnabled);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      await apiRequest('/api/orders/' + encodeURIComponent(orderId) + '/status', {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      setOrders((prev) => prev.map((order) => order.id === orderId ? { ...order, status, updatedAt: new Date() } : order));
+      triggerHaptic('tap', hapticsEnabled);
     },
     [hapticsEnabled]
   );
@@ -705,198 +658,133 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitReservation = useCallback(
     async (payload: Omit<Reservation, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>) => {
       if (!user) throw new Error('Please sign in to request a reservation.');
-      const resId = `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const path = `reservations/${resId}`;
-      try {
-        const batch = writeBatch(db);
-        const nowTs = serverTimestamp();
-
-        batch.set(doc(db, 'reservations', resId), {
-          ...payload,
-          userId: user.uid,
-          status: 'pending',
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-
-        batch.set(doc(db, 'floorOccupancy', resId), {
-          reservationId: resId,
-          userId: user.uid,
-          date: payload.date,
-          timeSlot: payload.timeSlot,
-          seatingPreference: payload.seatingPreference,
-          guestsCount: payload.guestsCount,
-          status: 'pending',
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-
-        await batch.commit();
-        triggerHaptic('confirm', hapticsEnabled);
-        return resId;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      const result = await apiRequest<{ id: string }>('/api/reservations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      setReservations((prev) => [{
+        ...payload,
+        id: result.id,
+        userId: user.uid,
+        status: 'pending',
+        createdAt: new Date(),
+      }, ...prev]);
+      triggerHaptic('confirm', hapticsEnabled);
+      return result.id;
     },
     [user, hapticsEnabled]
   );
 
   const updateReservationStatus = useCallback(
     async (reservationId: string, status: ReservationStatus) => {
-      const path = `reservations/${reservationId}`;
-      try {
-        await updateDoc(doc(db, 'reservations', reservationId), {
-          status,
-          updatedAt: serverTimestamp(),
-        });
-
-        try {
-          const occRef = doc(db, 'floorOccupancy', reservationId);
-          const occSnap = await getDoc(occRef);
-          if (occSnap.exists()) {
-            await updateDoc(occRef, {
-              status,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (syncErr) {
-          console.warn('Floor occupancy status sync skipped:', syncErr);
-        }
-
-        triggerHaptic('tap', hapticsEnabled);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      await apiRequest('/api/reservations/' + encodeURIComponent(reservationId) + '/status', {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      setReservations((prev) => prev.map((reservation) => reservation.id === reservationId ? { ...reservation, status, updatedAt: new Date() } : reservation));
+      triggerHaptic('tap', hapticsEnabled);
     },
-    [hapticsEnabled]
+    []
   );
 
   const submitFeedback = useCallback(
     async (rating: number, comment: string, authorTitle?: string) => {
       if (!user) throw new Error('Please sign in to share feedback.');
-      const fbId = `fb_${Date.now()}`;
-      const path = `feedback/${fbId}`;
-      try {
-        const entry = {
+      await apiRequest('/api/feedback', {
+        method: 'POST',
+        body: JSON.stringify({ rating, comment, authorTitle }),
+      });
+      setFeedbackList((prev) => [
+        {
+          id: 'local-' + Date.now(),
           userId: user.uid,
           authorName: user.displayName || 'Distinguished Guest',
-          ...(authorTitle ? { authorTitle } : {}),
+          authorTitle,
           rating,
           comment,
-          createdAt: serverTimestamp(),
-        };
-        await setDoc(doc(db, 'feedback', fbId), entry);
-        setFeedbackList((prev) => [
-          { id: fbId, userId: user.uid, authorName: entry.authorName, authorTitle, rating, comment },
-          ...prev,
-        ]);
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast('Thank you for sharing your dining impression.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+        },
+        ...prev,
+      ]);
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Thank you for sharing your dining impression.');
     },
     [user, hapticsEnabled, showToast]
   );
 
   const upsertMenuItem = useCallback(
     async (item: MenuItem) => {
-      const path = `menuItems/${item.id}`;
-      try {
-        await setDoc(doc(db, 'menuItems', item.id), {
-          ...item,
-          updatedAt: serverTimestamp(),
-        });
-        setFirestoreMenuOverrides((prev) => {
-          const next = new Map(prev);
-          next.set(item.id, item);
-          return next;
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast(`Saved "${item.name}" to catalog.`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+      await apiRequest('/api/admin/menu/' + encodeURIComponent(item.id), {
+        method: 'PUT',
+        body: JSON.stringify(item),
+      });
+      setFirestoreMenuOverrides((prev) => {
+        const next = new Map(prev);
+        next.set(item.id, item);
+        return next;
+      });
+      setDeletedMenuIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Saved "' + item.name + '" to catalog.');
     },
     [hapticsEnabled, showToast]
   );
 
   const deleteMenuItem = useCallback(
     async (itemId: string) => {
-      const path = `menuItems/${itemId}`;
-      try {
-        await deleteDoc(doc(db, 'menuItems', itemId));
-        setDeletedMenuIds((prev) => new Set(prev).add(itemId));
-        setFirestoreMenuOverrides((prev) => {
-          const next = new Map(prev);
-          next.delete(itemId);
-          return next;
-        });
-        triggerHaptic('tap', hapticsEnabled);
-        showToast('Removed dish from active catalog.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      await apiRequest('/api/admin/menu/' + encodeURIComponent(itemId), { method: 'DELETE' });
+      setDeletedMenuIds((prev) => new Set(prev).add(itemId));
+      setFirestoreMenuOverrides((prev) => {
+        const next = new Map(prev);
+        next.delete(itemId);
+        return next;
+      });
+      triggerHaptic('tap', hapticsEnabled);
+      showToast('Removed dish from active catalog.');
     },
     [hapticsEnabled, showToast]
   );
 
   const upsertPromotion = useCallback(
     async (promo: Promotion) => {
-      const path = `promotions/${promo.id}`;
-      try {
-        await setDoc(doc(db, 'promotions', promo.id), {
-          code: promo.code,
-          title: promo.title,
-          description: promo.description || '',
-          discountPercent: promo.discountPercent,
-          minOrderLkr: promo.minOrderLkr,
-          active: promo.active,
-          updatedAt: serverTimestamp(),
-        });
-        setPromotions((prev) => {
-          const exists = prev.some((p) => p.id === promo.id);
-          return exists ? prev.map((p) => (p.id === promo.id ? promo : p)) : [promo, ...prev];
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast(`Promotion "${promo.code}" saved.`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+      await apiRequest('/api/admin/promotions/' + encodeURIComponent(promo.id), {
+        method: 'PUT',
+        body: JSON.stringify(promo),
+      });
+      setPromotions((prev) => {
+        const exists = prev.some((p) => p.id === promo.id);
+        return exists ? prev.map((p) => (p.id === promo.id ? promo : p)) : [promo, ...prev];
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Promotion "' + promo.code + '" saved.');
     },
     [hapticsEnabled, showToast]
   );
 
   const upsertStaffMember = useCallback(
     async (staff: StaffMember) => {
-      const path = `staff/${staff.id}`;
-      try {
-        await setDoc(doc(db, 'staff', staff.id), {
-          name: staff.name,
-          email: staff.email,
-          role: staff.role,
-          shift: staff.shift,
-          active: staff.active,
-          updatedAt: serverTimestamp(),
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast(`Updated staff profile for ${staff.name}.`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+      await apiRequest('/api/admin/staff/' + encodeURIComponent(staff.id), {
+        method: 'PUT',
+        body: JSON.stringify(staff),
+      });
+      setStaffList((prev) => {
+        const exists = prev.some((item) => item.id === staff.id);
+        return exists ? prev.map((item) => (item.id === staff.id ? staff : item)) : [staff, ...prev];
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Updated staff profile for ' + staff.name + '.');
     },
     [hapticsEnabled, showToast]
   );
 
   const deleteStaffMember = useCallback(
     async (staffId: string) => {
-      const path = `staff/${staffId}`;
-      try {
-        await deleteDoc(doc(db, 'staff', staffId));
-        triggerHaptic('tap', hapticsEnabled);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      await apiRequest('/api/admin/staff/' + encodeURIComponent(staffId), { method: 'DELETE' });
+      setStaffList((prev) => prev.filter((item) => item.id !== staffId));
+      triggerHaptic('tap', hapticsEnabled);
     },
     [hapticsEnabled]
   );
@@ -915,7 +803,11 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     user,
     authReady,
     isAdmin,
-    signInWithGoogle,
+    authDialogOpen,
+    openAuthDialog,
+    closeAuthDialog,
+    signInWithEmail,
+    signUpWithEmail,
     logout,
     menuItems,
     menuLoading,

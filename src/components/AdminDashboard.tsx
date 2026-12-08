@@ -48,7 +48,7 @@ export const AdminDashboard: React.FC = () => {
   const {
     user,
     isAdmin,
-    signInWithGoogle,
+    openAuthDialog,
     orders,
     reservations,
     menuItems,
@@ -167,7 +167,7 @@ export const AdminDashboard: React.FC = () => {
         </p>
         <button
           type="button"
-          onClick={signInWithGoogle}
+          onClick={openAuthDialog}
           className="px-6 py-3 text-sm font-medium rounded-xl bg-[#101010] text-[#F8F5EF] dark:bg-[#D6B779] dark:text-[#101010] cursor-pointer"
         >
           Sign In with Google

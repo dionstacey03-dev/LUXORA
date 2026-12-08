@@ -86,7 +86,17 @@ The Express server serves the Vite app in development and exposes the API endpoi
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
+| ALL | `/api/auth/*` | Better Auth session and Google OAuth endpoints |
 | GET | `/api/health` | Service health check |
+| GET | `/api/data/bootstrap` | Public menu overrides, promotions, and feedback |
+| GET / PATCH | `/api/profile` | Read/update the signed-in guest profile |
+| GET / POST | `/api/orders` | Read own orders / create a server-priced order |
+| PATCH | `/api/orders/:id/status` | Administrator order status update |
+| GET / POST | `/api/reservations` | Read own reservations / request a reservation |
+| GET | `/api/reservations/occupancy` | Anonymous seating availability for the floor plan |
+| PATCH | `/api/reservations/:id/status` | Cancel own reservation or update as administrator |
+| POST | `/api/feedback` | Submit authenticated guest feedback |
+| PUT / DELETE | `/api/admin/*` | Protected menu, promotion, and staff management |
 | POST | `/api/orders/calculate` | Validate menu items and calculate LKR order totals |
 | POST | `/api/concierge` | Generate menu recommendations |
 | POST | `/api/concierge/sommelier` | Generate dish pairing suggestions |

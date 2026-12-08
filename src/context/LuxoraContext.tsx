@@ -607,10 +607,19 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitOrder = useCallback(
     async (payload: Omit<DiningOrder, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>) => {
       if (!user) throw new Error('Please sign in to place an order.');
-      const result = await apiRequest<{ id: string }>('/api/orders', {
+      const result = await apiRequest<{ id: string; items: DiningOrder['items']; subtotalLkr: number; serviceChargeLkr: number; taxLkr: number; discountLkr: number; totalLkr: number; status: OrderStatus }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      const now = new Date();
+      setOrders((prev) => [{
+        ...payload,
+        ...result,
+        id: result.id,
+        userId: user.uid,
+        createdAt: now,
+        updatedAt: now,
+      }, ...prev]);
       triggerHaptic('confirm', hapticsEnabled);
       clearCart();
       return result.id;
@@ -624,6 +633,7 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
+      setOrders((prev) => prev.map((order) => order.id === orderId ? { ...order, status, updatedAt: new Date() } : order));
       triggerHaptic('tap', hapticsEnabled);
     },
     [hapticsEnabled]
@@ -636,6 +646,13 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         method: 'POST',
         body: JSON.stringify(payload),
       });
+      setReservations((prev) => [{
+        ...payload,
+        id: result.id,
+        userId: user.uid,
+        status: 'pending',
+        createdAt: new Date(),
+      }, ...prev]);
       triggerHaptic('confirm', hapticsEnabled);
       return result.id;
     },
@@ -648,6 +665,7 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
+      setReservations((prev) => prev.map((reservation) => reservation.id === reservationId ? { ...reservation, status, updatedAt: new Date() } : reservation));
       triggerHaptic('tap', hapticsEnabled);
     },
     []

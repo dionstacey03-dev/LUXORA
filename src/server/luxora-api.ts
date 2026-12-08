@@ -351,6 +351,23 @@ export function registerLuxoraRoutes(app: Express) {
   app.get('/api/admin/access', async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
-    res.json({ isAdmin: await isAdmin(session.user.id) });
+    let admin = await isAdmin(session.user.id);
+    if (!admin) {
+      const allowlist = (process.env.LUXORA_ADMIN_EMAILS || '')
+        .split(',')
+        .map((email) => email.trim().toLowerCase())
+        .filter(Boolean);
+      if (allowlist.includes(session.user.email.toLowerCase())) {
+        const existingAdmins = await pool.query('SELECT 1 FROM luxora_admins LIMIT 1');
+        if (existingAdmins.rowCount === 0) {
+          await pool.query(
+            'INSERT INTO luxora_admins (user_id, granted_by) VALUES ($1, $1) ON CONFLICT (user_id) DO NOTHING',
+            [session.user.id],
+          );
+          admin = await isAdmin(session.user.id);
+        }
+      }
+    }
+    res.json({ isAdmin: admin });
   });
 }

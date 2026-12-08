@@ -35,11 +35,19 @@ async function requireAdmin(req: Request, res: Response) {
   return session;
 }
 
-function calculate(items: Array<{ dishId: string; quantity: number; customization?: string; notes?: string }>, discountCode?: string) {
+async function calculate(items: Array<{ dishId: string; quantity: number; customization?: string; notes?: string }>, discountCode?: string) {
   if (!Array.isArray(items) || items.length < 1 || items.length > 30) {
     throw new Error('Order must contain between 1 and 30 line items.');
   }
-  const catalog = new Map(CANONICAL_MENU.map((item) => [item.id, item]));
+  const ids = [...new Set(items.map((item) => item?.dishId).filter((id): id is string => typeof id === 'string'))];
+  const overrides = ids.length
+    ? await pool.query('SELECT id, data, available FROM luxora_menu_items WHERE id = ANY($1::text[])', [ids])
+    : { rows: [] as Array<{ id: string; data: Record<string, unknown>; available: boolean }> };
+  const catalog = new Map<string, any>(CANONICAL_MENU.map((item) => [item.id, item]));
+  for (const row of overrides.rows) {
+    if (!row.available || row.data?.available === false) catalog.delete(row.id);
+    else catalog.set(row.id, row.data);
+  }
   let subtotalLkr = 0;
   const validatedItems = items.map((input) => {
     const quantity = Math.floor(Number(input?.quantity));
@@ -47,11 +55,15 @@ function calculate(items: Array<{ dishId: string; quantity: number; customizatio
       throw new Error('Each order item needs a valid menu ID and quantity between 1 and 25.');
     }
     const dish = catalog.get(input.dishId);
-    if (!dish?.available) throw new Error(`Selected item "${input.dishId}" is currently unavailable.`);
-    const lineTotalLkr = dish.priceLkr * quantity;
+    if (!dish || dish.available === false) throw new Error(`Selected item "${input.dishId}" is currently unavailable.`);
+    const unitPriceLkr = Math.floor(Number(dish.priceLkr));
+    if (!Number.isSafeInteger(unitPriceLkr) || unitPriceLkr < 0) {
+      throw new Error(`Menu item "${input.dishId}" has an invalid server price.`);
+    }
+    const lineTotalLkr = unitPriceLkr * quantity;
     subtotalLkr += lineTotalLkr;
     return {
-      dishId: dish.id, name: dish.name, quantity, unitPriceLkr: dish.priceLkr, lineTotalLkr,
+      dishId: dish.id, name: dish.name, quantity, unitPriceLkr, lineTotalLkr,
       ...(input.customization ? { customization: String(input.customization).slice(0, 120) } : {}),
       ...(input.notes ? { notes: String(input.notes).slice(0, 180) } : {}),
     };
@@ -60,10 +72,20 @@ function calculate(items: Array<{ dishId: string; quantity: number; customizatio
   let appliedCode: string | undefined;
   if (discountCode) {
     const normalized = discountCode.trim().toUpperCase();
-    const promo = DEFAULT_PROMOTIONS.find((p) => p.code === normalized && p.active);
+    const stored = await pool.query(
+      'SELECT code, discount_percent AS "discountPercent", min_order_lkr AS "minOrderLkr", active FROM luxora_promotions WHERE code = $1 LIMIT 1',
+      [normalized],
+    );
+    const promo = stored.rowCount
+      ? (stored.rows[0].active ? stored.rows[0] : null)
+      : DEFAULT_PROMOTIONS.find((candidate) => candidate.code === normalized && candidate.active);
     if (!promo) throw new Error('Promo code is invalid or expired.');
-    if (subtotalLkr < promo.minOrderLkr) throw new Error(`Promo code requires a minimum order of LKR ${promo.minOrderLkr.toLocaleString()}.`);
-    discountLkr = Math.round(subtotalLkr * promo.discountPercent / 100);
+    const minOrderLkr = Number(promo.minOrderLkr);
+    const discountPercent = Number(promo.discountPercent);
+    if (subtotalLkr < minOrderLkr) {
+      throw new Error(`Promo code requires a minimum order of LKR ${minOrderLkr.toLocaleString()}.`);
+    }
+    discountLkr = Math.round(subtotalLkr * discountPercent / 100);
     appliedCode = promo.code;
   }
   const net = Math.max(0, subtotalLkr - discountLkr);
@@ -71,7 +93,6 @@ function calculate(items: Array<{ dishId: string; quantity: number; customizatio
   const taxLkr = Math.round((net + serviceChargeLkr) * 0.1);
   return { items: validatedItems, subtotalLkr, discountLkr, appliedCode, serviceChargeLkr, taxLkr, totalLkr: net + serviceChargeLkr + taxLkr };
 }
-
 export function registerLuxoraRoutes(app: Express) {
   app.get('/api/data/bootstrap', async (_req, res) => {
     try {
@@ -149,7 +170,7 @@ export function registerLuxoraRoutes(app: Express) {
     const client = await pool.connect();
     try {
       const payload = req.body ?? {};
-      const totals = calculate(payload.items, payload.discountCode);
+      const totals = await calculate(payload.items, payload.discountCode);
       await client.query('BEGIN');
       const id = `ord_${randomUUID()}`;
       await client.query(

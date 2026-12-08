@@ -27,7 +27,7 @@ LUXORA is a premium digital dining experience for a five-star restaurant in Colo
 | Motion & charts | Framer Motion, D3 |
 | Backend | Node.js, Express, TypeScript, tsx |
 | AI | Google Gemini via `@google/genai` |
-| Authentication & data | Firebase Authentication, Cloud Firestore |
+| Authentication & data | Better Auth, Neon PostgreSQL |
 | Documents | jsPDF |
 
 ## Getting started
@@ -36,7 +36,7 @@ LUXORA is a premium digital dining experience for a five-star restaurant in Colo
 
 - Node.js 20.19+ or 22.12+
 - npm (or Bun, if you prefer the included `bun.lock`)
-- A Firebase project for authentication and Firestore features
+- A Neon PostgreSQL project for application data and Better Auth
 - A Gemini API key for live AI concierge and sommelier responses
 
 ### Install
@@ -61,7 +61,7 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Set `GEMINI_API_KEY` in `.env` for live AI features. Keep real secrets out of Git. The Firebase client configuration currently lives in `firebase-applet-config.json`; use a project you control and apply the Firestore rules before enabling production writes.
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. The Neon schema foundation is in `database/migrations/0001_neon_application_schema.sql`.
 
 ### Run locally
 
@@ -91,15 +91,17 @@ The Express server serves the Vite app in development and exposes the API endpoi
 | POST | `/api/concierge` | Generate menu recommendations |
 | POST | `/api/concierge/sommelier` | Generate dish pairing suggestions |
 
-## Firebase setup
+## Neon and Better Auth setup (migration in progress)
 
-1. Create or select a Firebase project.
-2. Enable the authentication providers used by the application.
-3. Configure the Firestore database and its database ID.
-4. Review `firestore.rules` and deploy the rules to the matching Firebase project.
-5. Create the first trusted admin record through a secure owner-controlled provisioning process before using the admin dashboard. Do not restore client-side email-based admin bypasses.
+1. Create a Neon project and copy its pooled PostgreSQL connection string into `DATABASE_URL`.
+2. Set a unique `BETTER_AUTH_SECRET` and the canonical `BETTER_AUTH_URL`.
+3. Configure a Google OAuth Web Client and add `/api/auth/callback/google` to its authorized redirect URIs.
+4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as server-only environment variables.
+5. Apply the application schema in `database/migrations/0001_neon_application_schema.sql` (the initial schema has been provisioned in the connected Neon project).
+6. Run Better Auth's schema migration after installing dependencies.
+7. Provision the first admin through a secure server-side process. Never accept admin role assignments from the browser.
 
-The repository includes `firestore.rules.test.ts` as adversarial test-case documentation and `security_spec.md` for security invariants. Run the Firebase Emulator Suite to execute rules tests before production deployment.
+The Firebase client and Firestore workflows still need to be removed from the application code before this migration is considered complete. Do not disable or delete the existing Firebase project until user data has been exported, imported, and verified.
 
 ## Deployment notes
 

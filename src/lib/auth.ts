@@ -1,6 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { Pool } from 'pg';
-import { EMAIL_PASSWORD_POLICY } from './email-password-auth.ts';
+import { EMAIL_PASSWORD_AUTH_OPTIONS } from './email-password-auth.ts';
 
 const databaseUrl = process.env.DATABASE_URL;
 export const pool = new Pool({
@@ -22,12 +22,7 @@ export const auth = betterAuth({
     authBaseUrl,
     'http://localhost:5173',
   ],
-  emailAndPassword: {
-    enabled: true,
-    minPasswordLength: EMAIL_PASSWORD_POLICY.minPasswordLength,
-    maxPasswordLength: EMAIL_PASSWORD_POLICY.maxPasswordLength,
-    autoSignIn: true,
-  },
+  emailAndPassword: EMAIL_PASSWORD_AUTH_OPTIONS,
   user: {
     additionalFields: {
       role: { type: 'string', required: false, defaultValue: 'user', input: false, returned: true },

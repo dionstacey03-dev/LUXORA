@@ -285,7 +285,7 @@ const OrderProgressTracker: React.FC<OrderProgressTrackerProps> = ({ order, nowM
 export const OrdersPage: React.FC = () => {
   const {
     user,
-    signInWithGoogle,
+    openAuthDialog,
     orders,
     ordersLoading,
     ordersLastSyncedAt,
@@ -347,7 +347,7 @@ export const OrdersPage: React.FC = () => {
         </p>
         <button
           type="button"
-          onClick={signInWithGoogle}
+          onClick={openAuthDialog}
           className="px-6 py-3 text-sm font-medium rounded-xl bg-[#101010] text-[#F8F5EF] dark:bg-[#D6B779] dark:text-[#101010] cursor-pointer"
         >
           Sign In with Google

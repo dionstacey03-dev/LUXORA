@@ -153,7 +153,7 @@ LUXORA/
 
 ## Status
 
-The application code now uses Better Auth and Neon; Firebase SDK references and Firestore configuration/rules have been removed from this branch. Production readiness still depends on configuring the first-admin email allowlist, verifying email/password registration and sign-in against Neon, and completing authenticated order/reservation end-to-end tests.
+The application code now uses Better Auth and Neon; Firebase SDK references and Firestore configuration/rules have been removed from this branch. Production readiness still depends on explicitly granting the first administrator in Neon, verifying email/password registration and sign-in against Neon, and completing authenticated order/reservation end-to-end tests.
 
 ---
 

@@ -99,7 +99,7 @@ The Express server serves the Vite app in development and exposes the API endpoi
 4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as server-only environment variables.
 5. Apply `database/migrations/0001_neon_application_schema.sql` and `database/migrations/0002_better_auth.sql` to your Neon database. The initial LUXORA Neon project has both schemas provisioned.
 6. Add the Google OAuth client ID and secret to server-side environment variables. Authorized redirect URI: `https://YOUR_DOMAIN/api/auth/callback/google` (and `http://localhost:3000/api/auth/callback/google` locally).
-7. Provision the first admin by inserting the authenticated user's ID into `luxora_admins` through a trusted owner-controlled process. Never accept admin role assignments from the browser.
+7. Set `LUXORA_ADMIN_EMAILS` to the exact Google account email that should own the first admin role. After the first successful sign-in, the server grants admin access only if the registry is empty and the email matches this allowlist. Never accept admin role assignments from the browser.
 
 The existing Firebase project has not been deleted or modified. Export and verify any historic Firebase user/order/reservation records before retiring that project. This migration branch is not production-approved until Google OAuth and end-to-end flows are verified.
 
@@ -138,7 +138,7 @@ LUXORA/
 
 ## Status
 
-The repository contains the initial application implementation. Production readiness still depends on configuring Google OAuth, migrating any existing Firebase records, provisioning the first admin, verifying Neon connectivity and completing authenticated order/reservation end-to-end tests.
+The application code now uses Better Auth and Neon; Firebase SDK references and Firestore configuration/rules have been removed from this branch. Production readiness still depends on configuring Google OAuth and the initial admin email, migrating any historic Firebase records that must be retained, verifying live Neon connectivity, and completing authenticated order/reservation end-to-end tests.
 
 ---
 

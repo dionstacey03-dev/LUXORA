@@ -11,14 +11,15 @@ export const pool = new Pool({
 });
 
 const googleConfigured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+const authBaseUrl = process.env.BETTER_AUTH_URL || (process.env.VERCEL_URL ? 'https://' + process.env.VERCEL_URL : 'http://localhost:3000');
 
 export const auth = betterAuth({
   appName: 'LUXORA',
-  baseURL: process.env.BETTER_AUTH_URL || 'http://localhost:3000',
+  baseURL: authBaseUrl,
   secret: process.env.BETTER_AUTH_SECRET || 'luxora-development-only-secret-change-before-production-32-chars',
   database: pool,
   trustedOrigins: [
-    process.env.BETTER_AUTH_URL || 'http://localhost:3000',
+    authBaseUrl,
     'http://localhost:5173',
   ],
   socialProviders: googleConfigured

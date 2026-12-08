@@ -1,10 +1,16 @@
-import type { Express, Request, Response } from 'express';
+import type { Express, NextFunction, Request, Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { fromNodeHeaders } from 'better-auth/node';
 import { auth, pool } from '../lib/auth.ts';
 import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from '../data/menuCatalog.ts';
 
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
+
+function safeRoute(handler: (req: Request, res: Response) => Promise<unknown>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void handler(req, res).catch(next);
+  };
+}
 
 async function sessionFor(req: Request): Promise<Session | null> {
   if (!req.headers.cookie) return null;
@@ -94,7 +100,7 @@ async function calculate(items: Array<{ dishId: string; quantity: number; custom
   return { items: validatedItems, subtotalLkr, discountLkr, appliedCode, serviceChargeLkr, taxLkr, totalLkr: net + serviceChargeLkr + taxLkr };
 }
 export function registerLuxoraRoutes(app: Express) {
-  app.get('/api/data/bootstrap', async (_req, res) => {
+  app.get('/api/data/bootstrap', safeRoute(async (_req, res) => {
     try {
       const [menu, promotions, feedback] = await Promise.all([
         pool.query('SELECT id, data, available FROM luxora_menu_items ORDER BY id LIMIT 150'),
@@ -106,9 +112,9 @@ export function registerLuxoraRoutes(app: Express) {
       console.error('Bootstrap data load failed:', error);
       res.status(503).json({ error: 'Application data is temporarily unavailable.' });
     }
-  });
+  }));
 
-  app.get('/api/profile', async (req, res) => {
+  app.get('/api/profile', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const result = await pool.query('SELECT user_id AS "userId", display_name AS "displayName", email, preferred_language AS "preferredLanguage", preferred_currency AS "preferredCurrency", dietary_preferences AS "dietaryPreferences", favorite_dish_ids AS "favoriteDishIds", recently_viewed_ids AS "recentlyViewedIds" FROM luxora_user_profiles WHERE user_id = $1', [session.user.id]);
@@ -118,9 +124,9 @@ export function registerLuxoraRoutes(app: Express) {
       [session.user.id, session.user.name || 'LUXORA Guest', session.user.email],
     );
     res.json(created.rows[0]);
-  });
+  }));
 
-  app.patch('/api/profile', async (req, res) => {
+  app.patch('/api/profile', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const { preferredLanguage, preferredCurrency, dietaryPreferences, favoriteDishIds, recentlyViewedIds } = req.body ?? {};
@@ -141,9 +147,9 @@ export function registerLuxoraRoutes(app: Express) {
        recentlyViewedIds === undefined ? null : JSON.stringify(recentlyViewedIds.slice(0, 20))],
     );
     res.json({ updated: result.rowCount === 1 });
-  });
+  }));
 
-  app.get('/api/orders', async (req, res) => {
+  app.get('/api/orders', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const admin = await isAdmin(session.user.id);
@@ -162,9 +168,9 @@ export function registerLuxoraRoutes(app: Express) {
       admin ? [] : [session.user.id],
     );
     res.json({ orders: result.rows });
-  });
+  }));
 
-  app.post('/api/orders', async (req, res) => {
+  app.post('/api/orders', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const client = await pool.connect();
@@ -194,9 +200,9 @@ export function registerLuxoraRoutes(app: Express) {
       await client.query('ROLLBACK');
       res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to create order.' });
     } finally { client.release(); }
-  });
+  }));
 
-  app.patch('/api/orders/:id/status', async (req, res) => {
+  app.patch('/api/orders/:id/status', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     const allowed = ['received','confirmed','preparing','plating','delivering','ready','served','cancelled'];
@@ -204,10 +210,10 @@ export function registerLuxoraRoutes(app: Express) {
     const result = await pool.query('UPDATE luxora_orders SET status=$2, updated_at=now() WHERE id=$1 RETURNING id', [req.params.id, req.body.status]);
     if (!result.rowCount) return res.status(404).json({ error: 'Order not found.' });
     res.json({ updated: true });
-  });
+  }));
 
   // Public floor-plan feed contains only anonymous seating counts, never guest contact details.
-  app.get('/api/reservations/occupancy', async (req, res) => {
+  app.get('/api/reservations/occupancy', safeRoute(async (req, res) => {
     const date = String(req.query.date || '');
     if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({ error: 'A valid reservation date is required.' });
     const result = await pool.query(
@@ -219,9 +225,9 @@ export function registerLuxoraRoutes(app: Express) {
       [date],
     );
     res.json({ occupancy: result.rows });
-  });
+  }));
 
-  app.get('/api/reservations', async (req, res) => {
+  app.get('/api/reservations', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const admin = await isAdmin(session.user.id);
@@ -234,9 +240,9 @@ export function registerLuxoraRoutes(app: Express) {
       admin ? [] : [session.user.id],
     );
     res.json({ reservations: result.rows });
-  });
+  }));
 
-  app.post('/api/reservations', async (req, res) => {
+  app.post('/api/reservations', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const payload = req.body ?? {};
@@ -275,9 +281,9 @@ export function registerLuxoraRoutes(app: Express) {
       await client.query('ROLLBACK');
       res.status(400).json({ error: error instanceof Error ? error.message : 'Unable to create reservation.' });
     } finally { client.release(); }
-  });
+  }));
 
-  app.patch('/api/reservations/:id/status', async (req, res) => {
+  app.patch('/api/reservations/:id/status', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const status = req.body?.status;
@@ -292,9 +298,9 @@ export function registerLuxoraRoutes(app: Express) {
     );
     if (!result.rowCount) return res.status(404).json({ error: 'Reservation not found or action not permitted.' });
     res.json({ updated: true });
-  });
+  }));
 
-  app.post('/api/feedback', async (req, res) => {
+  app.post('/api/feedback', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     const rating = Number(req.body?.rating);
@@ -308,9 +314,9 @@ export function registerLuxoraRoutes(app: Express) {
       [id,session.user.id,session.user.name || 'Distinguished Guest',req.body.authorTitle || null,rating,comment,req.body.dishId || null],
     );
     res.status(201).json({ id });
-  });
+  }));
 
-  app.put('/api/admin/menu/:id', async (req, res) => {
+  app.put('/api/admin/menu/:id', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     const item = req.body;
@@ -320,16 +326,16 @@ export function registerLuxoraRoutes(app: Express) {
       [item.id,JSON.stringify(item),Boolean(item.available)],
     );
     res.json({ saved: true });
-  });
+  }));
 
-  app.delete('/api/admin/menu/:id', async (req, res) => {
+  app.delete('/api/admin/menu/:id', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     await pool.query('UPDATE luxora_menu_items SET available=false,updated_at=now() WHERE id=$1',[req.params.id]);
     res.json({ deleted: true });
-  });
+  }));
 
-  app.put('/api/admin/promotions/:id', async (req, res) => {
+  app.put('/api/admin/promotions/:id', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     const p = req.body ?? {};
@@ -342,16 +348,16 @@ export function registerLuxoraRoutes(app: Express) {
       [req.params.id,String(p.code || '').toUpperCase(),p.title,p.description || null,Number(p.discountPercent),Number(p.minOrderLkr),Boolean(p.active)],
     );
     res.json({ saved: true });
-  });
+  }));
 
-  app.get('/api/admin/staff', async (req, res) => {
+  app.get('/api/admin/staff', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     const result = await pool.query('SELECT id,name,email,role,shift,active,updated_at AS "updatedAt" FROM luxora_staff ORDER BY name');
     res.json({ staff: result.rows });
-  });
+  }));
 
-  app.put('/api/admin/staff/:id', async (req, res) => {
+  app.put('/api/admin/staff/:id', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     const s = req.body ?? {};
@@ -361,16 +367,16 @@ export function registerLuxoraRoutes(app: Express) {
       [req.params.id,s.name,s.email,s.role,s.shift,Boolean(s.active)],
     );
     res.json({ saved: true });
-  });
+  }));
 
-  app.delete('/api/admin/staff/:id', async (req, res) => {
+  app.delete('/api/admin/staff/:id', safeRoute(async (req, res) => {
     const session = await requireAdmin(req, res);
     if (!session) return;
     await pool.query('DELETE FROM luxora_staff WHERE id=$1',[req.params.id]);
     res.json({ deleted: true });
-  });
+  }));
 
-  app.get('/api/admin/access', async (req, res) => {
+  app.get('/api/admin/access', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
     let admin = await isAdmin(session.user.id);
@@ -402,5 +408,5 @@ export function registerLuxoraRoutes(app: Express) {
       }
     }
     res.json({ isAdmin: admin });
-  });
+  }));
 }

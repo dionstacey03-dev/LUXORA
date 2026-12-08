@@ -3,6 +3,12 @@ export const EMAIL_PASSWORD_POLICY = {
   maxPasswordLength: 128,
 } as const;
 
+export const EMAIL_PASSWORD_AUTH_OPTIONS = {
+  enabled: true,
+  ...EMAIL_PASSWORD_POLICY,
+  autoSignIn: true,
+} as const;
+
 export function validateEmailPassword(email: string, password: string): {
   email: string;
   error: string | null;

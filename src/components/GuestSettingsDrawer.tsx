@@ -495,7 +495,7 @@ export const GuestSettingsDrawer: React.FC = () => {
                   </p>
                   <button
                     type="button"
-                    onClick={signInWithGoogle}
+                    onClick={openAuthDialog}
                     className="w-full min-h-[42px] py-2.5 text-xs font-semibold rounded-xl bg-[#101010] text-[#F8F5EF] dark:bg-[#D6B779] dark:text-[#101010] cursor-pointer"
                   >
                     {t.signIn}

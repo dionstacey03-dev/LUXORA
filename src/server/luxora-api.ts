@@ -380,34 +380,9 @@ export function registerLuxoraRoutes(app: Express) {
   app.get('/api/admin/access', safeRoute(async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;
-    let admin = await isAdmin(session.user.id);
-    if (!admin) {
-      const allowlist = (process.env.LUXORA_ADMIN_EMAILS || '')
-        .split(',')
-        .map((email) => email.trim().toLowerCase())
-        .filter(Boolean);
-      if (allowlist.includes(session.user.email.toLowerCase())) {
-        const client = await pool.connect();
-        try {
-          await client.query('BEGIN');
-          await client.query("SELECT pg_advisory_xact_lock(hashtext('luxora-first-admin'))");
-          const existingAdmins = await client.query('SELECT 1 FROM luxora_admins LIMIT 1');
-          if (existingAdmins.rowCount === 0) {
-            await client.query(
-              'INSERT INTO luxora_admins (user_id, granted_by) VALUES ($1, $1) ON CONFLICT (user_id) DO NOTHING',
-              [session.user.id],
-            );
-          }
-          await client.query('COMMIT');
-          admin = await isAdmin(session.user.id);
-        } catch (error) {
-          await client.query('ROLLBACK');
-          throw error;
-        } finally {
-          client.release();
-        }
-      }
-    }
-    res.json({ isAdmin: admin });
+    // Email/password accounts are not email-verified by default. Never bootstrap
+    // administrator privileges from a claimed email address; grant the first
+    // administrator directly in Neon after confirming account ownership.
+    res.json({ isAdmin: await isAdmin(session.user.id) });
   }));
 }

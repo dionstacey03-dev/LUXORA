@@ -92,3 +92,29 @@ test('order calculator derives prices from the canonical menu, not client prices
   assert.equal(result.taxLkr, 512);
   assert.equal(result.totalLkr, 5627);
 });
+
+
+test('private order history requires a Better Auth session', async () => {
+  const response = await fetch(`${baseUrl}/api/orders`);
+  assert.equal(response.status, 401);
+  assert.match((await response.json()).error, /sign in/i);
+});
+
+test('reservation creation requires a Better Auth session', async () => {
+  const response = await fetch(`${baseUrl}/api/reservations`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({
+      date: '2026-12-20',
+      timeSlot: '19:00',
+      guestsCount: 2,
+      seatingPreference: 'main_dining',
+    }),
+  });
+  assert.equal(response.status, 401);
+});
+
+test('administrator access cannot be requested without a Better Auth session', async () => {
+  const response = await fetch(`${baseUrl}/api/admin/access`);
+  assert.equal(response.status, 401);
+});

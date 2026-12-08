@@ -97,11 +97,11 @@ export function registerLuxoraRoutes(app: Express) {
   app.get('/api/data/bootstrap', async (_req, res) => {
     try {
       const [menu, promotions, feedback] = await Promise.all([
-        pool.query('SELECT id, data FROM luxora_menu_items WHERE available = true ORDER BY id LIMIT 150'),
+        pool.query('SELECT id, data, available FROM luxora_menu_items ORDER BY id LIMIT 150'),
         pool.query('SELECT id, code, title, description, discount_percent AS "discountPercent", min_order_lkr AS "minOrderLkr", active FROM luxora_promotions WHERE active = true ORDER BY updated_at DESC LIMIT 30'),
         pool.query('SELECT id, user_id AS "userId", author_name AS "authorName", author_title AS "authorTitle", rating, comment, dish_id AS "dishId", created_at AS "createdAt" FROM luxora_feedback ORDER BY created_at DESC LIMIT 20'),
       ]);
-      res.json({ menuItems: menu.rows.map((row) => ({ ...row.data, id: row.id })), promotions: promotions.rows, feedback: feedback.rows });
+      res.json({ menuItems: menu.rows.map((row) => ({ ...row.data, id: row.id, available: row.available })), promotions: promotions.rows, feedback: feedback.rows });
     } catch (error) {
       console.error('Bootstrap data load failed:', error);
       res.status(503).json({ error: 'Application data is temporarily unavailable.' });

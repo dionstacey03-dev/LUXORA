@@ -184,6 +184,21 @@ export function registerLuxoraRoutes(app: Express) {
     res.json({ updated: true });
   });
 
+  // Public floor-plan feed contains only anonymous seating counts, never guest contact details.
+  app.get('/api/reservations/occupancy', async (req, res) => {
+    const date = String(req.query.date || '');
+    if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(date)) return res.status(400).json({ error: 'A valid reservation date is required.' });
+    const result = await pool.query(
+      `SELECT id AS "reservationId", 'private' AS "userId", reservation_date::text AS date,
+        time_slot AS "timeSlot", seating_preference AS "seatingPreference",
+        guests_count AS "guestsCount", status, created_at AS "createdAt", updated_at AS "updatedAt"
+       FROM luxora_reservations
+       WHERE reservation_date=$1 AND status IN ('pending','confirmed','seated') LIMIT 250`,
+      [date],
+    );
+    res.json({ occupancy: result.rows });
+  });
+
   app.get('/api/reservations', async (req, res) => {
     const session = await requireSession(req, res);
     if (!session) return;

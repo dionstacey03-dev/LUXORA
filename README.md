@@ -61,7 +61,7 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `LUXORA_ADMIN_EMAILS`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. Apply `database/migrations/0001_neon_application_schema.sql` followed by `database/migrations/0002_better_auth.sql`.
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. Apply `database/migrations/0001_neon_application_schema.sql` followed by `database/migrations/0002_better_auth.sql`.
 
 ### Run locally
 
@@ -106,8 +106,14 @@ The Express server serves the Vite app in development and exposes the API endpoi
 1. Create a Neon project and copy its pooled PostgreSQL connection string into `DATABASE_URL`.
 2. Set a unique `BETTER_AUTH_SECRET` and the canonical `BETTER_AUTH_URL`.
 3. Apply `database/migrations/0001_neon_application_schema.sql` and `database/migrations/0002_better_auth.sql` to your Neon database. The LUXORA Neon project has both schemas provisioned.
-4. Set `LUXORA_ADMIN_EMAILS` to the exact email address you will use to register the first administrator account.
-5. Register through the LUXORA sign-up form with that email. After the first successful registration, the server grants admin access only if the admin registry is empty and the email matches this allowlist. Never accept admin role assignments from the browser.
+4. Register the account that should become the first administrator through the LUXORA sign-up form.
+5. Grant administrator access manually in the Neon SQL Editor only after confirming the account belongs to you. Replace the email below with the account's exact email:
+   ```sql
+   INSERT INTO luxora_admins (user_id, granted_by)
+   SELECT id, id FROM "user" WHERE lower(email) = lower('admin@example.com')
+   ON CONFLICT (user_id) DO NOTHING;
+   ```
+   The API never grants admin access from a browser-supplied role or an unverified email claim.
 6. Guests can create accounts with an email address and a password of 8–128 characters. Better Auth stores password hashes and manages sessions in Neon PostgreSQL.
 
 The LUXORA cutover uses a fresh Neon data store. Historical Firebase users, orders, reservations, and feedback are not imported; the existing Firebase project and its data remain untouched.

@@ -7,6 +7,7 @@ import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from '../data/menuCatalog.ts';
 type Session = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>;
 
 async function sessionFor(req: Request): Promise<Session | null> {
+  if (!req.headers.cookie) return null;
   return auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
 }
 

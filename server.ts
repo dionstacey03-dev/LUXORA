@@ -512,6 +512,13 @@ app.get('/api/health', (_req, res) => {
   res.json({ status: 'ok', service: 'luxora-dining' });
 });
 
+// Normalize rejected async API handlers into safe JSON responses.
+app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+  console.error('Unhandled LUXORA API error:', error);
+  if (res.headersSent) return;
+  res.status(500).json({ error: 'An unexpected server error occurred.' });
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

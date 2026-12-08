@@ -1,33 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import {
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-  type User,
-} from 'firebase/auth';
-import {
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-import {
-  auth,
-  db,
-  googleAuthProvider,
-  handleFirestoreError,
-  OperationType,
-} from '../lib/firebase.ts';
+import { authClient } from '../lib/auth-client.ts';
 import { CANONICAL_MENU, DEFAULT_PROMOTIONS } from '../data/menuCatalog.ts';
 import { sanitizeDietaryTags } from '../data/dietaryOptions.ts';
 import { triggerHaptic } from '../lib/haptics.ts';
@@ -48,7 +20,26 @@ import type {
   ThemeMode,
 } from '../types/luxora.ts';
 
-// Administrative access is granted only by the protected /admins/{uid} registry.
+export interface LuxoraUser {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL?: string | null;
+  emailVerified: boolean;
+}
+
+async function apiRequest<T>(url: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(url, {
+    credentials: 'include',
+    ...init,
+    headers: { 'content-type': 'application/json', ...(init.headers || {}) },
+  });
+  const payload = response.status === 204 ? null : await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload?.error || 'The request could not be completed.');
+  return payload as T;
+}
+
+// Administrator grants are held in the server-only luxora_admins table.
 
 export type ActiveView = 'home' | 'menu' | 'concierge' | 'reservations' | 'orders' | 'admin';
 
@@ -65,7 +56,7 @@ interface LuxoraContextValue {
   activeView: ActiveView;
   navigateTo: (view: ActiveView) => void;
 
-  user: User | null;
+  user: LuxoraUser | null;
   authReady: boolean;
   isAdmin: boolean;
   signInWithGoogle: () => Promise<void>;
@@ -177,7 +168,7 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [hapticsEnabled, setHapticsEnabled] = useState<boolean>(true);
   const [activeView, setActiveView] = useState<ActiveView>('home');
 
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<LuxoraUser | null>(null);
   const [authReady, setAuthReady] = useState<boolean>(false);
   const [isAdmin, setIsAdmin] = useState<boolean>(false);
 
@@ -336,107 +327,83 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [hapticsEnabled]
   );
 
-  // Firebase Auth listener
+  // Restore the Better Auth session and synchronize the guest profile.
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      if (firebaseUser) {
-        try {
-          const adminDoc = await getDoc(doc(db, 'admins', firebaseUser.uid));
-          setIsAdmin(adminDoc.exists() && adminDoc.data()?.uid === firebaseUser.uid);
-        } catch {
+    let active = true;
+    async function restoreSession() {
+      try {
+        const result = await authClient.getSession();
+        if (!active) return;
+        const authUser = result.data?.user;
+        if (!authUser) {
+          setUser(null);
+          setIsAdmin(false);
+          return;
+        }
+        const normalizedUser: LuxoraUser = {
+          uid: authUser.id,
+          displayName: authUser.name || 'LUXORA Guest',
+          email: authUser.email,
+          photoURL: authUser.image,
+          emailVerified: authUser.emailVerified,
+        };
+        setUser(normalizedUser);
+        const [access, profile] = await Promise.all([
+          apiRequest<{ isAdmin: boolean }>('/api/admin/access'),
+          apiRequest<{
+            favoriteDishIds?: string[];
+            recentlyViewedIds?: string[];
+            dietaryPreferences?: DietaryTag[];
+            preferredLanguage?: LanguageCode;
+            preferredCurrency?: CurrencyCode;
+          }>('/api/profile'),
+        ]);
+        if (!active) return;
+        setIsAdmin(Boolean(access.isAdmin));
+        if (Array.isArray(profile.favoriteDishIds)) setFavorites(profile.favoriteDishIds);
+        if (Array.isArray(profile.recentlyViewedIds)) setRecentlyViewed(profile.recentlyViewedIds);
+        if (Array.isArray(profile.dietaryPreferences)) setDietaryPrefs(sanitizeDietaryTags(profile.dietaryPreferences));
+        if (profile.preferredLanguage) setLanguageState(profile.preferredLanguage);
+        if (profile.preferredCurrency) setCurrencyState(profile.preferredCurrency);
+      } catch (error) {
+        console.warn('Session restore failed:', error);
+        if (active) {
+          setUser(null);
           setIsAdmin(false);
         }
-
-        // Sync or initialize user profile
-        const userRef = doc(db, 'users', firebaseUser.uid);
-        try {
-          const snap = await getDoc(userRef);
-          if (snap.exists()) {
-            const data = snap.data();
-            if (Array.isArray(data.favoriteDishIds)) setFavorites(data.favoriteDishIds);
-            if (Array.isArray(data.recentlyViewedIds)) setRecentlyViewed(data.recentlyViewedIds);
-            if (Array.isArray(data.dietaryPreferences)) {
-              const cloudPrefs = sanitizeDietaryTags(data.dietaryPreferences);
-              if (cloudPrefs.length > 0) {
-                setDietaryPrefs(cloudPrefs);
-              }
-            }
-          } else {
-            await setDoc(userRef, {
-              uid: firebaseUser.uid,
-              displayName: firebaseUser.displayName || 'LUXORA Guest',
-              email: firebaseUser.email || 'guest@luxora.lk',
-              preferredLanguage: language,
-              preferredCurrency: currency,
-              dietaryPreferences: dietaryPrefs,
-              favoriteDishIds: favorites.slice(0, 50),
-              recentlyViewedIds: recentlyViewed.slice(0, 20),
-              createdAt: serverTimestamp(),
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (err) {
-          console.warn('Profile sync skipped:', err);
-        }
-      } else {
-        setIsAdmin(false);
+      } finally {
+        if (active) setAuthReady(true);
       }
-      setAuthReady(true);
-    });
-    return unsub;
+    }
+    restoreSession();
+    return () => { active = false; };
   }, []);
 
-  // Load public catalog overrides, promotions, and feedback on boot
+  // Load public catalog, promotions, and guest feedback from the Neon API.
   useEffect(() => {
     let active = true;
     async function loadPublicData() {
       try {
-        const menuSnap = await getDocs(query(collection(db, 'menuItems'), limit(150)));
+        const data = await apiRequest<{
+          menuItems: MenuItem[];
+          promotions: Promotion[];
+          feedback: GuestFeedback[];
+        }>('/api/data/bootstrap');
         if (!active) return;
-        const map = new Map<string, MenuItem>();
-        menuSnap.forEach((docSnap) => {
-          const data = docSnap.data() as MenuItem;
-          map.set(docSnap.id, data);
-        });
-        setFirestoreMenuOverrides(map);
-      } catch (err) {
-        console.warn('Menu override read skipped:', err);
+        setFirestoreMenuOverrides(new Map((data.menuItems || []).map((item) => [item.id, item])));
+        if (data.promotions?.length) setPromotions(data.promotions);
+        if (data.feedback?.length) setFeedbackList([...data.feedback, ...INITIAL_TESTIMONIALS]);
+      } catch (error) {
+        console.warn('Public data load skipped:', error);
       } finally {
         if (active) setMenuLoading(false);
       }
-
-      try {
-        const promoSnap = await getDocs(query(collection(db, 'promotions'), limit(30)));
-        if (!active) return;
-        if (!promoSnap.empty) {
-          const loadedPromos: Promotion[] = [];
-          promoSnap.forEach((d) => loadedPromos.push({ ...(d.data() as Promotion), id: d.id }));
-          setPromotions(loadedPromos);
-        }
-      } catch (err) {
-        console.warn('Promotions read skipped:', err);
-      }
-
-      try {
-        const fbSnap = await getDocs(query(collection(db, 'feedback'), orderBy('createdAt', 'desc'), limit(20)));
-        if (!active) return;
-        if (!fbSnap.empty) {
-          const loadedFb: GuestFeedback[] = [];
-          fbSnap.forEach((d) => loadedFb.push({ ...(d.data() as GuestFeedback), id: d.id }));
-          setFeedbackList([...loadedFb, ...INITIAL_TESTIMONIALS]);
-        }
-      } catch (err) {
-        console.warn('Feedback read skipped:', err);
-      }
     }
     loadPublicData();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
-  // Live sync Orders & Reservations once authenticated (strictly gated on authReady && user)
+  // Refresh authenticated records from the Neon API; polling replaces Firestore snapshots.
   useEffect(() => {
     if (!authReady || !user) {
       setOrders([]);
@@ -446,63 +413,33 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setStaffList([]);
       return;
     }
-
-    setOrdersLoading(true);
-
-    const ordersQuery = isAdmin
-      ? query(collection(db, 'orders'), orderBy('createdAt', 'desc'), limit(100))
-      : query(collection(db, 'orders'), where('userId', '==', user.uid), limit(50));
-
-    const unsubOrders = onSnapshot(
-      ordersQuery,
-      (snap) => {
-        const rows: DiningOrder[] = [];
-        snap.forEach((d) => rows.push({ ...(d.data() as DiningOrder), id: d.id }));
-        setOrders(rows);
-        setOrdersLoading(false);
+    let active = true;
+    async function refreshPrivateData() {
+      try {
+        const [orderData, reservationData] = await Promise.all([
+          apiRequest<{ orders: DiningOrder[] }>('/api/orders'),
+          apiRequest<{ reservations: Reservation[] }>('/api/reservations'),
+        ]);
+        if (!active) return;
+        setOrders(orderData.orders || []);
+        setReservations(reservationData.reservations || []);
         setOrdersLastSyncedAt(new Date());
-      },
-      (err) => {
-        setOrdersLoading(false);
-        handleFirestoreError(err, OperationType.LIST, 'orders');
-      }
-    );
-
-    const resQuery = isAdmin
-      ? query(collection(db, 'reservations'), orderBy('createdAt', 'desc'), limit(100))
-      : query(collection(db, 'reservations'), where('userId', '==', user.uid), limit(50));
-
-    const unsubRes = onSnapshot(
-      resQuery,
-      (snap) => {
-        const rows: Reservation[] = [];
-        snap.forEach((d) => rows.push({ ...(d.data() as Reservation), id: d.id }));
-        setReservations(rows);
-      },
-      (err) => {
-        handleFirestoreError(err, OperationType.LIST, 'reservations');
-      }
-    );
-
-    let unsubStaff: (() => void) | undefined;
-    if (isAdmin) {
-      unsubStaff = onSnapshot(
-        query(collection(db, 'staff'), limit(50)),
-        (snap) => {
-          const rows: StaffMember[] = [];
-          snap.forEach((d) => rows.push({ ...(d.data() as StaffMember), id: d.id }));
-          setStaffList(rows);
-        },
-        (err) => {
-          handleFirestoreError(err, OperationType.LIST, 'staff');
+        if (isAdmin) {
+          const staffData = await apiRequest<{ staff: StaffMember[] }>('/api/admin/staff');
+          if (active) setStaffList(staffData.staff || []);
         }
-      );
+      } catch (error) {
+        console.warn('Private data refresh failed:', error);
+      } finally {
+        if (active) setOrdersLoading(false);
+      }
     }
-
+    setOrdersLoading(true);
+    refreshPrivateData();
+    const timer = window.setInterval(refreshPrivateData, 20_000);
     return () => {
-      unsubOrders();
-      unsubRes();
-      if (unsubStaff) unsubStaff();
+      active = false;
+      window.clearInterval(timer);
     };
   }, [authReady, user, isAdmin]);
 

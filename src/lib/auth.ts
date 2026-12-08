@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth';
 import { Pool } from 'pg';
+import { EMAIL_PASSWORD_POLICY } from './email-password-auth.ts';
 
 const databaseUrl = process.env.DATABASE_URL;
 export const pool = new Pool({
@@ -10,7 +11,6 @@ export const pool = new Pool({
   ssl: databaseUrl ? { rejectUnauthorized: true } : undefined,
 });
 
-const googleConfigured = Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
 const authBaseUrl = process.env.BETTER_AUTH_URL || (process.env.VERCEL_URL ? 'https://' + process.env.VERCEL_URL : 'http://localhost:3000');
 
 export const auth = betterAuth({
@@ -22,14 +22,12 @@ export const auth = betterAuth({
     authBaseUrl,
     'http://localhost:5173',
   ],
-  socialProviders: googleConfigured
-    ? {
-        google: {
-          clientId: process.env.GOOGLE_CLIENT_ID!,
-          clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-        },
-      }
-    : {},
+  emailAndPassword: {
+    enabled: true,
+    minPasswordLength: EMAIL_PASSWORD_POLICY.minPasswordLength,
+    maxPasswordLength: EMAIL_PASSWORD_POLICY.maxPasswordLength,
+    autoSignIn: true,
+  },
   user: {
     additionalFields: {
       role: { type: 'string', required: false, defaultValue: 'user', input: false, returned: true },
@@ -44,5 +42,3 @@ export const auth = betterAuth({
     useSecureCookies: process.env.NODE_ENV === 'production',
   },
 });
-
-export const isGoogleAuthConfigured = googleConfigured;

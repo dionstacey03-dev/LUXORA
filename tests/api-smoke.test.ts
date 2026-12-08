@@ -4,11 +4,14 @@ import { createServer, type Server } from 'node:http';
 
 let server: Server;
 let baseUrl: string;
+let closeDatabasePool: (() => Promise<void>) | undefined;
 
 before(async () => {
   // Prevent the local Vite/Express listener from starting when imported by tests.
   process.env.VERCEL = '1';
   const { default: app } = await import('../server.ts');
+  const { pool } = await import('../src/lib/auth.ts');
+  closeDatabasePool = () => pool.end();
 
   server = createServer(app);
   await new Promise<void>((resolve) => {
@@ -28,6 +31,7 @@ after(async () => {
       server.close((error) => (error ? reject(error) : resolve()));
     });
   }
+  await closeDatabasePool?.();
 });
 
 test('health endpoint responds from the exported Express app', async () => {

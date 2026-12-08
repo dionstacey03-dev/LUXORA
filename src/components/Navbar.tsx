@@ -33,7 +33,7 @@ export const Navbar: React.FC = () => {
     setCartOpen,
     user,
     isAdmin,
-    signInWithGoogle,
+    openAuthDialog,
     logout,
     hapticsEnabled,
     setHapticsEnabled,
@@ -362,7 +362,7 @@ export const Navbar: React.FC = () => {
                 ) : (
                   <button
                     type="button"
-                    onClick={signInWithGoogle}
+                    onClick={openAuthDialog}
                     className="w-full py-3 text-sm font-medium rounded-lg bg-[#101010] text-[#F8F5EF] dark:bg-[#D6B779] dark:text-[#101010]"
                   >
                     {t.signIn}

@@ -61,13 +61,13 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. The Neon schema foundation is in `database/migrations/0001_neon_application_schema.sql`.
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. Apply `database/migrations/0001_neon_application_schema.sql` followed by `database/migrations/0002_better_auth.sql`.
 
 ### Run locally
 
 ```bash
 npm run dev
-``
+```
 
 The Express server serves the Vite app in development and exposes the API endpoints. The default port is **3000**.
 
@@ -91,17 +91,17 @@ The Express server serves the Vite app in development and exposes the API endpoi
 | POST | `/api/concierge` | Generate menu recommendations |
 | POST | `/api/concierge/sommelier` | Generate dish pairing suggestions |
 
-## Neon and Better Auth setup (migration in progress)
+## Neon and Better Auth setup
 
 1. Create a Neon project and copy its pooled PostgreSQL connection string into `DATABASE_URL`.
 2. Set a unique `BETTER_AUTH_SECRET` and the canonical `BETTER_AUTH_URL`.
 3. Configure a Google OAuth Web Client and add `/api/auth/callback/google` to its authorized redirect URIs.
 4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as server-only environment variables.
-5. Apply the application schema in `database/migrations/0001_neon_application_schema.sql` (the initial schema has been provisioned in the connected Neon project).
-6. Run Better Auth's schema migration after installing dependencies.
-7. Provision the first admin through a secure server-side process. Never accept admin role assignments from the browser.
+5. Apply `database/migrations/0001_neon_application_schema.sql` and `database/migrations/0002_better_auth.sql` to your Neon database. The initial LUXORA Neon project has both schemas provisioned.
+6. Add the Google OAuth client ID and secret to server-side environment variables. Authorized redirect URI: `https://YOUR_DOMAIN/api/auth/callback/google` (and `http://localhost:3000/api/auth/callback/google` locally).
+7. Provision the first admin by inserting the authenticated user's ID into `luxora_admins` through a trusted owner-controlled process. Never accept admin role assignments from the browser.
 
-The Firebase client and Firestore workflows still need to be removed from the application code before this migration is considered complete. Do not disable or delete the existing Firebase project until user data has been exported, imported, and verified.
+The existing Firebase project has not been deleted or modified. Export and verify any historic Firebase user/order/reservation records before retiring that project. This migration branch is not production-approved until Google OAuth and end-to-end flows are verified.
 
 ## Deployment notes
 
@@ -116,7 +116,8 @@ The API smoke tests run in CI against the exported Express handler.
 
 - Never commit `.env` or real Gemini API keys.
 - Keep Gemini calls on the server; do not expose the secret in browser code.
-- Review Firestore rules against the deployed Firebase project and test them with the emulator.
+- All database access goes through the server API; validate session ownership and admin grants on every protected route.
+- Keep `DATABASE_URL`, `BETTER_AUTH_SECRET`, and Google OAuth credentials server-only.
 - Treat client-submitted catalog data as untrusted; authoritative prices and availability must come from server-controlled data.
 - Restrict admin access through trusted claims or a securely bootstrapped role registry.
 
@@ -126,19 +127,18 @@ The API smoke tests run in CI against the exported Express handler.
 LUXORA/
 ├── src/
 │   ├── components/     # Guest, menu, ordering, reservation and admin UI
-│   ├── context/        # Application state and Firebase workflows
+│   ├── context/        # Application state and API synchronization
 │   ├── data/           # Menu catalog, images and dietary options
-│   ├── lib/            # Firebase, motion, haptics and PDF helpers
+│   ├── lib/            # Authentication, motion, haptics and PDF helpers
 │   └── types/          # Shared TypeScript domain types
 ├── server.ts           # Express API and production server
-├── firestore.rules     # Firestore access controls
-├── security_spec.md    # Security requirements
+├── database/migrations/ # Neon application and Better Auth schemas
 └── vite.config.ts
 ```
 
 ## Status
 
-The repository contains the initial application implementation. Production readiness still depends on validating Firebase project ownership/configuration, executing Firestore emulator tests, confirming Gemini model availability and completing a real deployment smoke test.
+The repository contains the initial application implementation. Production readiness still depends on configuring Google OAuth, migrating any existing Firebase records, provisioning the first admin, verifying Neon connectivity and completing authenticated order/reservation end-to-end tests.
 
 ---
 

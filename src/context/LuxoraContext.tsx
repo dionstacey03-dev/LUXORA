@@ -607,38 +607,24 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitOrder = useCallback(
     async (payload: Omit<DiningOrder, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>) => {
       if (!user) throw new Error('Please sign in to place an order.');
-      const orderId = `ord_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const path = `orders/${orderId}`;
-      try {
-        await setDoc(doc(db, 'orders', orderId), {
-          ...payload,
-          userId: user.uid,
-          status: 'received',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        clearCart();
-        return orderId;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      const result = await apiRequest<{ id: string }>('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      clearCart();
+      return result.id;
     },
     [user, hapticsEnabled, clearCart]
   );
 
   const updateOrderStatus = useCallback(
     async (orderId: string, status: OrderStatus) => {
-      const path = `orders/${orderId}`;
-      try {
-        await updateDoc(doc(db, 'orders', orderId), {
-          status,
-          updatedAt: serverTimestamp(),
-        });
-        triggerHaptic('tap', hapticsEnabled);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      await apiRequest('/api/orders/' + encodeURIComponent(orderId) + '/status', {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      triggerHaptic('tap', hapticsEnabled);
     },
     [hapticsEnabled]
   );
@@ -646,198 +632,125 @@ export const LuxoraProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const submitReservation = useCallback(
     async (payload: Omit<Reservation, 'id' | 'userId' | 'status' | 'createdAt' | 'updatedAt'>) => {
       if (!user) throw new Error('Please sign in to request a reservation.');
-      const resId = `res_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-      const path = `reservations/${resId}`;
-      try {
-        const batch = writeBatch(db);
-        const nowTs = serverTimestamp();
-
-        batch.set(doc(db, 'reservations', resId), {
-          ...payload,
-          userId: user.uid,
-          status: 'pending',
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-
-        batch.set(doc(db, 'floorOccupancy', resId), {
-          reservationId: resId,
-          userId: user.uid,
-          date: payload.date,
-          timeSlot: payload.timeSlot,
-          seatingPreference: payload.seatingPreference,
-          guestsCount: payload.guestsCount,
-          status: 'pending',
-          createdAt: nowTs,
-          updatedAt: nowTs,
-        });
-
-        await batch.commit();
-        triggerHaptic('confirm', hapticsEnabled);
-        return resId;
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+      const result = await apiRequest<{ id: string }>('/api/reservations', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      return result.id;
     },
     [user, hapticsEnabled]
   );
 
   const updateReservationStatus = useCallback(
     async (reservationId: string, status: ReservationStatus) => {
-      const path = `reservations/${reservationId}`;
-      try {
-        await updateDoc(doc(db, 'reservations', reservationId), {
-          status,
-          updatedAt: serverTimestamp(),
-        });
-
-        try {
-          const occRef = doc(db, 'floorOccupancy', reservationId);
-          const occSnap = await getDoc(occRef);
-          if (occSnap.exists()) {
-            await updateDoc(occRef, {
-              status,
-              updatedAt: serverTimestamp(),
-            });
-          }
-        } catch (syncErr) {
-          console.warn('Floor occupancy status sync skipped:', syncErr);
-        }
-
-        triggerHaptic('tap', hapticsEnabled);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, path);
-      }
+      await apiRequest('/api/reservations/' + encodeURIComponent(reservationId) + '/status', {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      });
+      triggerHaptic('tap', hapticsEnabled);
     },
-    [hapticsEnabled]
+    []
   );
 
   const submitFeedback = useCallback(
     async (rating: number, comment: string, authorTitle?: string) => {
       if (!user) throw new Error('Please sign in to share feedback.');
-      const fbId = `fb_${Date.now()}`;
-      const path = `feedback/${fbId}`;
-      try {
-        const entry = {
+      await apiRequest('/api/feedback', {
+        method: 'POST',
+        body: JSON.stringify({ rating, comment, authorTitle }),
+      });
+      setFeedbackList((prev) => [
+        {
+          id: 'local-' + Date.now(),
           userId: user.uid,
           authorName: user.displayName || 'Distinguished Guest',
-          ...(authorTitle ? { authorTitle } : {}),
+          authorTitle,
           rating,
           comment,
-          createdAt: serverTimestamp(),
-        };
-        await setDoc(doc(db, 'feedback', fbId), entry);
-        setFeedbackList((prev) => [
-          { id: fbId, userId: user.uid, authorName: entry.authorName, authorTitle, rating, comment },
-          ...prev,
-        ]);
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast('Thank you for sharing your dining impression.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, path);
-      }
+        },
+        ...prev,
+      ]);
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Thank you for sharing your dining impression.');
     },
     [user, hapticsEnabled, showToast]
   );
 
   const upsertMenuItem = useCallback(
     async (item: MenuItem) => {
-      const path = `menuItems/${item.id}`;
-      try {
-        await setDoc(doc(db, 'menuItems', item.id), {
-          ...item,
-          updatedAt: serverTimestamp(),
-        });
-        setFirestoreMenuOverrides((prev) => {
-          const next = new Map(prev);
-          next.set(item.id, item);
-          return next;
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast(`Saved "${item.name}" to catalog.`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+      await apiRequest('/api/admin/menu/' + encodeURIComponent(item.id), {
+        method: 'PUT',
+        body: JSON.stringify(item),
+      });
+      setFirestoreMenuOverrides((prev) => {
+        const next = new Map(prev);
+        next.set(item.id, item);
+        return next;
+      });
+      setDeletedMenuIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Saved "' + item.name + '" to catalog.');
     },
     [hapticsEnabled, showToast]
   );
 
   const deleteMenuItem = useCallback(
     async (itemId: string) => {
-      const path = `menuItems/${itemId}`;
-      try {
-        await deleteDoc(doc(db, 'menuItems', itemId));
-        setDeletedMenuIds((prev) => new Set(prev).add(itemId));
-        setFirestoreMenuOverrides((prev) => {
-          const next = new Map(prev);
-          next.delete(itemId);
-          return next;
-        });
-        triggerHaptic('tap', hapticsEnabled);
-        showToast('Removed dish from active catalog.');
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      await apiRequest('/api/admin/menu/' + encodeURIComponent(itemId), { method: 'DELETE' });
+      setDeletedMenuIds((prev) => new Set(prev).add(itemId));
+      setFirestoreMenuOverrides((prev) => {
+        const next = new Map(prev);
+        next.delete(itemId);
+        return next;
+      });
+      triggerHaptic('tap', hapticsEnabled);
+      showToast('Removed dish from active catalog.');
     },
     [hapticsEnabled, showToast]
   );
 
   const upsertPromotion = useCallback(
     async (promo: Promotion) => {
-      const path = `promotions/${promo.id}`;
-      try {
-        await setDoc(doc(db, 'promotions', promo.id), {
-          code: promo.code,
-          title: promo.title,
-          description: promo.description || '',
-          discountPercent: promo.discountPercent,
-          minOrderLkr: promo.minOrderLkr,
-          active: promo.active,
-          updatedAt: serverTimestamp(),
-        });
-        setPromotions((prev) => {
-          const exists = prev.some((p) => p.id === promo.id);
-          return exists ? prev.map((p) => (p.id === promo.id ? promo : p)) : [promo, ...prev];
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast(`Promotion "${promo.code}" saved.`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+      await apiRequest('/api/admin/promotions/' + encodeURIComponent(promo.id), {
+        method: 'PUT',
+        body: JSON.stringify(promo),
+      });
+      setPromotions((prev) => {
+        const exists = prev.some((p) => p.id === promo.id);
+        return exists ? prev.map((p) => (p.id === promo.id ? promo : p)) : [promo, ...prev];
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Promotion "' + promo.code + '" saved.');
     },
     [hapticsEnabled, showToast]
   );
 
   const upsertStaffMember = useCallback(
     async (staff: StaffMember) => {
-      const path = `staff/${staff.id}`;
-      try {
-        await setDoc(doc(db, 'staff', staff.id), {
-          name: staff.name,
-          email: staff.email,
-          role: staff.role,
-          shift: staff.shift,
-          active: staff.active,
-          updatedAt: serverTimestamp(),
-        });
-        triggerHaptic('confirm', hapticsEnabled);
-        showToast(`Updated staff profile for ${staff.name}.`);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.WRITE, path);
-      }
+      await apiRequest('/api/admin/staff/' + encodeURIComponent(staff.id), {
+        method: 'PUT',
+        body: JSON.stringify(staff),
+      });
+      setStaffList((prev) => {
+        const exists = prev.some((item) => item.id === staff.id);
+        return exists ? prev.map((item) => (item.id === staff.id ? staff : item)) : [staff, ...prev];
+      });
+      triggerHaptic('confirm', hapticsEnabled);
+      showToast('Updated staff profile for ' + staff.name + '.');
     },
     [hapticsEnabled, showToast]
   );
 
   const deleteStaffMember = useCallback(
     async (staffId: string) => {
-      const path = `staff/${staffId}`;
-      try {
-        await deleteDoc(doc(db, 'staff', staffId));
-        triggerHaptic('tap', hapticsEnabled);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.DELETE, path);
-      }
+      await apiRequest('/api/admin/staff/' + encodeURIComponent(staffId), { method: 'DELETE' });
+      setStaffList((prev) => prev.filter((item) => item.id !== staffId));
+      triggerHaptic('tap', hapticsEnabled);
     },
     [hapticsEnabled]
   );

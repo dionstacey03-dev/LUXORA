@@ -61,7 +61,7 @@ Copy-Item .env.example .env
 cp .env.example .env
 ```
 
-Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. Apply `database/migrations/0001_neon_application_schema.sql` followed by `database/migrations/0002_better_auth.sql`.
+Set `DATABASE_URL`, `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL`, `LUXORA_ADMIN_EMAILS`, and `GEMINI_API_KEY` in `.env`. Keep all secrets server-side and out of Git. Apply `database/migrations/0001_neon_application_schema.sql` followed by `database/migrations/0002_better_auth.sql`.
 
 ### Run locally
 
@@ -86,7 +86,7 @@ The Express server serves the Vite app in development and exposes the API endpoi
 
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
-| ALL | `/api/auth/*` | Better Auth session and Google OAuth endpoints |
+| ALL | `/api/auth/*` | Better Auth email/password registration, sign-in, sign-out and session endpoints |
 | GET | `/api/health` | Service health check |
 | GET | `/api/data/bootstrap` | Public menu overrides, promotions, and feedback |
 | GET / PATCH | `/api/profile` | Read/update the signed-in guest profile |
@@ -105,13 +105,12 @@ The Express server serves the Vite app in development and exposes the API endpoi
 
 1. Create a Neon project and copy its pooled PostgreSQL connection string into `DATABASE_URL`.
 2. Set a unique `BETTER_AUTH_SECRET` and the canonical `BETTER_AUTH_URL`.
-3. Configure a Google OAuth Web Client and add `/api/auth/callback/google` to its authorized redirect URIs.
-4. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` as server-only environment variables.
-5. Apply `database/migrations/0001_neon_application_schema.sql` and `database/migrations/0002_better_auth.sql` to your Neon database. The initial LUXORA Neon project has both schemas provisioned.
-6. Add the Google OAuth client ID and secret to server-side environment variables. Authorized redirect URI: `https://YOUR_DOMAIN/api/auth/callback/google` (and `http://localhost:3000/api/auth/callback/google` locally).
-7. Set `LUXORA_ADMIN_EMAILS` to the exact Google account email that should own the first admin role. After the first successful sign-in, the server grants admin access only if the registry is empty and the email matches this allowlist. Never accept admin role assignments from the browser.
+3. Apply `database/migrations/0001_neon_application_schema.sql` and `database/migrations/0002_better_auth.sql` to your Neon database. The LUXORA Neon project has both schemas provisioned.
+4. Set `LUXORA_ADMIN_EMAILS` to the exact email address you will use to register the first administrator account.
+5. Register through the LUXORA sign-up form with that email. After the first successful registration, the server grants admin access only if the admin registry is empty and the email matches this allowlist. Never accept admin role assignments from the browser.
+6. Guests can create accounts with an email address and a password of 8–128 characters. Better Auth stores password hashes and manages sessions in Neon PostgreSQL.
 
-The existing Firebase project has not been deleted or modified. Export and verify any historic Firebase user/order/reservation records before retiring that project. This migration branch is not production-approved until Google OAuth and end-to-end flows are verified.
+The LUXORA cutover uses a fresh Neon data store. Historical Firebase users, orders, reservations, and feedback are not imported; the existing Firebase project and its data remain untouched.
 
 ## Deployment notes
 
@@ -127,7 +126,7 @@ The API smoke tests run in CI against the exported Express handler.
 - Never commit `.env` or real Gemini API keys.
 - Keep Gemini calls on the server; do not expose the secret in browser code.
 - All database access goes through the server API; validate session ownership and admin grants on every protected route.
-- Keep `DATABASE_URL`, `BETTER_AUTH_SECRET`, and Google OAuth credentials server-only.
+- Keep `DATABASE_URL` and `BETTER_AUTH_SECRET` server-only.
 - Treat client-submitted catalog data as untrusted; authoritative prices and availability must come from server-controlled data.
 - Restrict admin access through trusted claims or a securely bootstrapped role registry.
 
@@ -148,7 +147,7 @@ LUXORA/
 
 ## Status
 
-The application code now uses Better Auth and Neon; Firebase SDK references and Firestore configuration/rules have been removed from this branch. Production readiness still depends on configuring Google OAuth and the initial admin email, migrating any historic Firebase records that must be retained, verifying live Neon connectivity, and completing authenticated order/reservation end-to-end tests.
+The application code now uses Better Auth and Neon; Firebase SDK references and Firestore configuration/rules have been removed from this branch. Production readiness still depends on configuring the first-admin email allowlist, verifying email/password registration and sign-in against Neon, and completing authenticated order/reservation end-to-end tests.
 
 ---
 
